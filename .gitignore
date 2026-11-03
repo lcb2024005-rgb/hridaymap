@@ -1,0 +1,21 @@
+# data and model outputs: never commit scans (dataset licences forbid re-sharing)
+data/
+runs/
+*.nii
+*.nii.gz
+*.nrrd
+*.mha
+*.pt
+results/**/stage1/
+results/**/stage2/
+results/**/stage5/*.nii.gz
+results/**/stage4/*.npy
+
+.claude/
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/

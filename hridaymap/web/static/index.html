@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HridayMap Workstation</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">HridayMap <span class="muted">coronary CT workstation</span></div>
+  <div class="banner" role="note">Research prototype - not for diagnosis or treatment decisions.</div>
+</header>
+
+<main class="layout">
+  <aside class="panel side">
+    <section>
+      <h2>New scan</h2>
+      <form id="upload-form">
+        <label class="file">
+          <input type="file" id="file" accept=".nii,.gz,.mha,.mhd,.nrrd">
+          <span id="file-name">Choose a CCTA file (NIfTI / MHA / NRRD)</span>
+        </label>
+        <button type="submit" id="upload-btn">Upload and analyse</button>
+      </form>
+      <p class="hint" id="upload-hint"></p>
+      <div class="divider"><span>or</span></div>
+      <div class="demo">
+        <label><input type="checkbox" id="demo-rotate"> Rotate the heart randomly</label>
+        <label>Segmenter
+          <select id="demo-seg">
+            <option value="baseline">Intensity baseline</option>
+            <option value="oracle">Oracle (perfect model)</option>
+          </select>
+        </label>
+        <button id="demo-btn" class="secondary">Run synthetic demo</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Progress</h2>
+      <ol id="stages" class="stages"></ol>
+      <p id="job-error" class="error" hidden></p>
+    </section>
+
+    <section id="summary" hidden>
+      <h2>Arteries</h2>
+      <table class="arteries"><tbody id="artery-rows"></tbody></table>
+      <a id="report-link" class="button secondary" target="_blank" rel="noopener">Open report</a>
+    </section>
+  </aside>
+
+  <section class="panel viewer">
+    <div id="three" class="three" aria-label="3D coronary map"></div>
+    <div class="legend" aria-hidden="true">
+      <span>0%</span><div class="scale"></div><span>70%+</span>
+    </div>
+    <div id="empty" class="empty">Upload a scan or run the synthetic demo to see the 3D map.</div>
+  </section>
+
+  <aside class="panel detail">
+    <h2 id="sel-title">Straightened artery</h2>
+    <div class="cpr-row">
+      <div class="cpr-wrap" id="cpr-wrap" title="Click to move along the artery">
+        <img id="cpr" alt="Straightened (CPR) view of the selected artery">
+        <div id="cpr-marker" class="cpr-marker" hidden></div>
+      </div>
+      <div class="xsec-col">
+        <img id="xsec" class="xsec" alt="Cross-section at the selected point">
+        <dl id="sel-info" class="info"></dl>
+      </div>
+    </div>
+    <div id="sel-flags"></div>
+  </aside>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

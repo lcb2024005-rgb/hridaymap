@@ -1,0 +1,196 @@
+{
+ "thresholds": {
+  "mode": "calibrated",
+  "fat_floor": -30.0,
+  "lap": 30.0,
+  "nc_upper": 246.3,
+  "ca_lower": 542.2
+ },
+ "fixed_thresholds": {
+  "mode": "fixed",
+  "fat_floor": -30.0,
+  "lap": 30.0,
+  "nc_upper": 350.0,
+  "ca_lower": 350.0
+ },
+ "segments": {
+  "LAD-prox": {
+   "low_attenuation": 0.25,
+   "noncalcified": 11.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-mid": {
+   "low_attenuation": 0.12,
+   "noncalcified": 1.25,
+   "calcified": 2.12,
+   "ca_touching_lumen": 2.0
+  },
+  "RCA-mid": {
+   "low_attenuation": 0.62,
+   "noncalcified": 6.38,
+   "calcified": 0.25,
+   "ca_touching_lumen": 0.25
+  },
+  "LAD-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 3.5,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LAD-mid": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.62,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-prox": {
+   "low_attenuation": 0.0,
+   "noncalcified": 1.75,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LM": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "OM1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-br1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-prox": {
+   "low_attenuation": 0.0,
+   "noncalcified": 1.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  }
+ },
+ "segments_fixed": {
+  "LAD-prox": {
+   "low_attenuation": 0.25,
+   "noncalcified": 11.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-mid": {
+   "low_attenuation": 0.12,
+   "noncalcified": 1.25,
+   "calcified": 2.12,
+   "ca_touching_lumen": 2.0
+  },
+  "RCA-mid": {
+   "low_attenuation": 0.62,
+   "noncalcified": 6.38,
+   "calcified": 0.25,
+   "ca_touching_lumen": 0.25
+  },
+  "LAD-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 3.5,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LAD-mid": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.62,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LCX-prox": {
+   "low_attenuation": 0.0,
+   "noncalcified": 1.75,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "LM": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "OM1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-br1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-dist": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0,
+   "ca_touching_lumen": 0.0
+  },
+  "RCA-prox": {
+   "low_attenuation": 0.0,
+   "noncalcified": 1.38,
+   "calcified": 0.25,
+   "ca_touching_lumen": 0.25
+  }
+ },
+ "per_artery": {
+  "LAD": {
+   "low_attenuation": 0.25,
+   "noncalcified": 15.26,
+   "calcified": 0.0
+  },
+  "LCX": {
+   "low_attenuation": 0.12,
+   "noncalcified": 3.62,
+   "calcified": 2.12
+  },
+  "RCA": {
+   "low_attenuation": 0.62,
+   "noncalcified": 8.14,
+   "calcified": 0.25
+  },
+  "LM": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0
+  },
+  "OM1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.12,
+   "calcified": 0.0
+  },
+  "RCA-br1": {
+   "low_attenuation": 0.0,
+   "noncalcified": 0.38,
+   "calcified": 0.0
+  }
+ }
+}

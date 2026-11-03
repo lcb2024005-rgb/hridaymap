@@ -1,0 +1,86 @@
+"""Plaque type and volume per segment (week 6).
+
+Wall region: voxels outside the lumen but within the *reference* (healthy) vessel radius
+at the nearest centreline point - i.e. where lumen should be but is not - plus a small
+outer reach for calcium, which blooms. This is an approximation: plaque that grows
+outward (positive remodelling) beyond the reference wall is missed.
+"""
+import numpy as np
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from ..config import DEFAULT
+
+TYPES = ("low_attenuation", "noncalcified", "calcified")
+
+
+def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAULT):
+    """arteries: list of dicts with name, points, tangents, d_ref (per point), segment (per point).
+    thr_by_artery: name -> thresholds dict. Returns per-segment volumes (mm^3) and voxel labels."""
+    sp = np.asarray(spacing, float)
+    voxel_mm3 = float(np.prod(sp))
+    if not arteries:
+        return {"segments": {}, "labels": np.zeros(lumen.shape, np.uint8)}
+    reach = max(float(np.max(a["d_ref"])) / 2 for a in arteries) + cfg.calcium_reach_mm + 0.5
+    dist_lumen = ndimage.distance_transform_edt(~lumen, sampling=sp)
+    blocked = masks["aorta"].copy()
+    for c in ("LV", "RV", "LA", "RA"):
+        if c in masks:
+            blocked |= masks[c]
+    cand = (dist_lumen > 0) & (dist_lumen <= reach) & ~ndimage.binary_dilation(blocked, iterations=2)
+    vox = np.argwhere(cand)
+    out_segments, labels = {}, np.zeros(lumen.shape, np.uint8)
+    if len(vox) == 0 or not arteries:
+        return {"segments": out_segments, "labels": labels}
+
+    pts = np.concatenate([a["points"] for a in arteries])
+    tans = np.concatenate([a["tangents"] for a in arteries])
+    r_ref = np.concatenate([a["d_ref"] / 2 for a in arteries])
+    seg = np.concatenate([a["segment"] for a in arteries])
+    owner = np.concatenate([[a["name"]] * len(a["points"]) for a in arteries])
+    tree = cKDTree(pts)
+    p = vox * sp
+    d, k = tree.query(p, distance_upper_bound=reach + 1.0)
+    ok = np.isfinite(d)
+    vox, p, k = vox[ok], p[ok], k[ok]
+    rel = p - pts[k]
+    axial = np.abs((rel * tans[k]).sum(1))
+    radial = np.linalg.norm(rel - (rel * tans[k]).sum(1)[:, None] * tans[k], axis=1)
+    inside_slab = axial <= 0.75 * cfg.step_mm         # beyond the artery ends: not ours
+    hu = ct[tuple(vox.T)]
+    touching = dist_lumen[tuple(vox.T)] <= sp.max() * 1.01
+
+    ca_lower = np.array([thr_by_artery[o]["ca_lower"] for o in owner])[k]
+    nc_upper = np.array([thr_by_artery[o]["nc_upper"] for o in owner])[k]
+    lap_cut = np.array([thr_by_artery[o]["lap"] for o in owner])[k]
+    floor = np.array([thr_by_artery[o]["fat_floor"] for o in owner])[k]
+    # healthy lumen edges blur into a thin rim of in-between HU; only count soft plaque
+    # clearly inside the reference wall
+    wall = inside_slab & (radial <= r_ref[k] - cfg.pv_guard_mm)
+    ca_zone = inside_slab & (radial <= r_ref[k] + cfg.calcium_reach_mm)
+    is_ca = ca_zone & (hu >= ca_lower)
+    is_nc = wall & ~is_ca & (hu >= lap_cut) & (hu < nc_upper)
+    is_lap = wall & ~is_ca & (hu >= floor) & (hu < lap_cut)
+
+    for t_id, (name, sel) in enumerate(zip(TYPES, (is_lap, is_nc, is_ca)), start=1):
+        labels[tuple(vox[sel].T)] = t_id
+        for s_name in np.unique(seg[k[sel]]):
+            entry = out_segments.setdefault(str(s_name), {t: 0.0 for t in TYPES} | {"ca_touching_lumen": 0.0})
+            entry[name] += float((seg[k[sel]] == s_name).sum() * voxel_mm3)
+    for s_name in np.unique(seg[k[is_ca & touching]]):
+        entry = out_segments.setdefault(str(s_name), {t: 0.0 for t in TYPES} | {"ca_touching_lumen": 0.0})
+        entry["ca_touching_lumen"] += float((seg[k[is_ca & touching]] == s_name).sum() * voxel_mm3)
+    for v in out_segments.values():
+        for key in v:
+            v[key] = round(v[key], 2)
+    return {"segments": out_segments, "labels": labels}
+
+
+def per_artery_totals(segment_volumes, segment_to_artery):
+    totals = {}
+    for seg_name, vols in segment_volumes.items():
+        art = segment_to_artery.get(seg_name, seg_name)
+        t = totals.setdefault(art, {k: 0.0 for k in TYPES})
+        for k in TYPES:
+            t[k] = round(t[k] + vols[k], 2)
+    return totals
