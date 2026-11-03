@@ -19,7 +19,8 @@ Implements `HridayMap_Project_Plan_v1.1.docx` (in this folder).
    │ 2 Segment ──────── 3D U-Net, sliding window, flip TTA → probability map + disagreement map
    │ 3 Vessel tree ──── gap bridging → skeleton graph → spur pruning → B-splines → LAD / LCX / RCA by chamber grooves
    │ 4 Narrowing ────── rotation-minimising frames, soft sampling of the probability map on a 0.1 mm grid, CPR views
-   │ 5 Plaque ───────── wall region vs reference vessel, thresholds scaled to this scan's aortic blood pool
+   │ 5 Plaque + risk ── wall region vs reference vessel, scan-calibrated thresholds; high-risk plaque
+   │                    features, plaque burden, pericoronary fat attenuation, CAD-RADS 2.0 / Leiden
    │ 6 Present ──────── coloured glTF meshes, confidence flags, HTML report, workstation (FastAPI + three.js)
    ▼
  results/<case>/  stage1 … stage6, results.json, report.html
@@ -33,7 +34,7 @@ Every stage writes to disk (`stage1/` … `stage6/`) so each can be checked on i
 python -m venv .venv && .venv\Scripts\activate          # Windows; use WSL2/Linux for GPU training
 pip install torch --index-url https://download.pytorch.org/whl/cu121   # CUDA build for the RTX 4060
 pip install -r requirements.txt
-pytest                                                   # 26 tests, ~5 min on CPU
+pytest                                                   # 35 tests, ~5 min on CPU
 ```
 
 Run the whole pipeline on a synthetic heart CT (no data needed):
@@ -52,6 +53,31 @@ uvicorn hridaymap.web.app:app --port 8000
 Click a red hotspot or any vessel in the 3D map and the CPR jumps to that point. Clicking on the
 CPR (or pressing ↑/↓, Shift for 10 steps) moves along the artery. Set `HRIDAYMAP_CHECKPOINT` to a
 trained model to use it for uploads.
+
+## Heart-attack risk markers
+
+Beyond narrowing, HridayMap reports the CCTA features that outcome studies have linked to future
+heart attack or cardiac death. **These are markers, not a prediction.** They mark higher risk in groups
+of patients, and no public CCTA dataset has the outcome labels needed to train or validate a
+per-patient prediction.
+
+| Marker | Rule used here | Source |
+|---|---|---|
+| High-risk plaque (HRP) | 2 or more features in one plaque: low-attenuation core (<30 HU), positive remodelling (outer diameter > 1.1 x mean of proximal/distal reference), spotty calcium (< 3 mm). Napkin-ring not assessed. | CAD-RADS 2.0 (Cury 2022); Motoyama JACC 2009; Williams JACC 2019 |
+| Low-attenuation plaque burden | > 4% of the vessel volume of plaque-containing segments | SCOT-HEART, Williams Circulation 2020 |
+| Total plaque volume | >= 238.5 mm³ | SCOT-HEART, Lin Lancet Digit Health 2022 |
+| Pericoronary fat attenuation | mean HU of fat (-190 to -30 HU) from the outer wall out to one vessel diameter; RCA 10-50 mm >= -70.1 HU, LAD 0-40 mm >= -79.1 HU; 100 kVp values / 1.11485 | CRISP-CT, Oikonomou Lancet 2018 |
+| CAD-RADS 2.0 | stenosis category incl. 4A/4B (left main >= 50% or 3-vessel >= 70%), P1-P4 from the segment involvement score, HRP and N modifiers | Cury 2022 |
+| SIS, SSS, Leiden score | per SCCT segment; Leiden weights 1.1/1.2/1.3 (composition) x Leaman location x 1.4/1.0 (stenosis), right dominance assumed | Min 2014; van Rosendael JACC CV Imaging 2019 |
+
+The workstation's **Plaque risk** view colours the tree (grey: no plaque, amber: plaque, purple:
+high-risk plaque) and draws the pericoronary fat region (red where it looks inflamed). Clicking a
+plaque lists its features; the side panel shows the CAD-RADS string and every marker with its
+threshold and source.
+
+On the synthetic heart, the planted high-risk LAD plaque is found with all three features in any
+orientation. The ordinary plaques are not flagged, inflamed vs healthy RCA fat reads -66 vs -90 HU,
+and healthy hearts come out CAD-RADS 0 with no markers present (`tests/test_risk.py`).
 
 ## Working with the real data (weeks 1-3)
 
@@ -127,6 +153,14 @@ segmentation and tree). Measuring on the RTX 4060 with a real U-Net is week 7-8 
 - A narrowing that breaks the segmentation shows up as a bridged gap. It is measured, but flagged as
   possibly an artefact, and kept out of the flow estimate.
 - The 1D flow ratio is experimental: no public pressure-wire data exists to validate it.
+- Risk markers follow published definitions, but the cut-offs were derived with other software
+  (e.g. CRISP-CT's proprietary fat weighting). Values here approximate them and are not
+  interchangeable with clinical products. The marker positive predictive values in the source
+  studies are low (e.g. ~6-7% for high pericoronary fat).
+- Outer-wall (remodelling) measurement cannot resolve walls thinner than about twice the scanner
+  blur (~0.7 mm). Arteries lying directly on muscle have fewer usable rays.
+- Small plaques with no narrowing and no remodelling (< 5 mm³) are ignored, to suppress partial-volume
+  false positives. Coronary dominance is assumed right (most people) for the Leiden weights.
 - The synthetic heart is a geometric toy, not a model of any patient.
 
 ## Layout
@@ -136,11 +170,12 @@ hridaymap/
   data/      loaders, preprocessing, TotalSegmentator masks, data report
   seg/       model, losses (clDice), train, infer (flip TTA), metrics, intensity baseline
   tree/      skeleton graph, gap bridging, B-splines, anatomy labels
-  measure/   frames, sampling, stenosis, cpr, plaque, calibration, flags, flow_1d (experimental)
+  measure/   frames, sampling, stenosis, cpr, plaque, calibration, flags, risk (heart-attack
+             risk markers), flow_1d (experimental)
   phantom/   artery phantom + evaluation, synthetic heart CT, synthetic dataset writer
   viz/       glTF meshes, HTML report
   web/       FastAPI app + three.js workstation
   pipeline.py  the six stages
-tests/       26 tests (geometry, phantom, tree, pipeline, segmentation, web)
+tests/       35 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, web)
 results/     phantom table and demo outputs
 ```

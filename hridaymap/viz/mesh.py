@@ -17,6 +17,14 @@ def narrowing_colour(pct):
     return np.stack([np.interp(pct, xs, [c[i] for _, c in STOPS]) for i in range(3)], -1).astype(np.uint8)
 
 
+RISK_RGB = np.array([(150, 178, 160), (245, 159, 0), (174, 62, 201)], np.uint8)
+
+
+def risk_colour(cls):
+    """0 no plaque (muted green), 1 plaque (amber), 2 high-risk plaque (purple)."""
+    return RISK_RGB[np.clip(np.rint(cls).astype(int), 0, 2)]
+
+
 def _mesh(volume, level, spacing, step=1):
     pad = np.pad(volume, 1)
     verts, faces, _, _ = marching_cubes(pad, level=level, spacing=spacing, step_size=step)
@@ -25,11 +33,11 @@ def _mesh(volume, level, spacing, step=1):
     return verts[:, ::-1].copy(), faces[:, ::-1].copy()
 
 
-def artery_mesh(prob, keep, spacing, centre_pts_zyx, centre_pct):
+def artery_mesh(prob, keep, spacing, centre_pts_zyx, centre_values, colour=narrowing_colour):
     vol = np.where(ndimage.binary_dilation(keep, iterations=2), prob, 0).astype(np.float32)
     verts, faces = _mesh(vol, 0.5, spacing)
     _, k = cKDTree(np.asarray(centre_pts_zyx)[:, ::-1]).query(verts)
-    rgb = narrowing_colour(np.asarray(centre_pct)[k])
+    rgb = colour(np.asarray(centre_values)[k])
     colours = np.concatenate([rgb, np.full((len(rgb), 1), 255, np.uint8)], 1)
     return trimesh.Trimesh(verts, faces, vertex_colors=colours, process=False)
 

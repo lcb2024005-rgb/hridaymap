@@ -54,12 +54,32 @@
       <table class="arteries"><tbody id="artery-rows"></tbody></table>
       <a id="report-link" class="button secondary" target="_blank" rel="noopener">Open report</a>
     </section>
+
+    <section id="risk" hidden>
+      <h2>Heart-attack risk markers</h2>
+      <div class="cadrads"><span class="muted">CAD-RADS 2.0</span> <b id="cadrads"></b></div>
+      <p id="risk-summary" class="hint"></p>
+      <ul id="markers" class="markers"></ul>
+      <p id="risk-disclaimer" class="disclaimer"></p>
+    </section>
   </aside>
 
   <section class="panel viewer">
     <div id="three" class="three" aria-label="3D coronary map"></div>
-    <div class="legend" aria-hidden="true">
+    <div class="view-toggle" role="group" aria-label="Colour the arteries by">
+      <button type="button" data-mode="narrowing" class="on">Narrowing</button>
+      <button type="button" data-mode="risk">Plaque risk</button>
+    </div>
+    <div class="legend" id="legend-narrowing" aria-hidden="true">
       <span>0%</span><div class="scale"></div><span>70%+</span>
+    </div>
+    <div class="legend" id="legend-risk" aria-hidden="true" hidden>
+      <span class="sw" style="background:#96b2a0"></span>no plaque
+      <span class="sw" style="background:#f59f00"></span>plaque
+      <span class="sw" style="background:#ae3ec9"></span>high-risk plaque
+      <span class="sw ring"></span>inflamed fat
+      <span class="sw ring normal"></span>normal fat
+      <span class="sw ring unknown"></span>fat not assessable
     </div>
     <div id="empty" class="empty">Upload a scan or run the synthetic demo to see the 3D map.</div>
   </section>

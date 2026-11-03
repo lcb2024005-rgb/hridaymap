@@ -1,0 +1,365 @@
+{
+ "disclaimer": "Risk markers defined in published studies. They mark higher risk in groups of patients; they are not a prediction that this patient will have a heart attack.",
+ "cadrads": "4A/P3/HRP/N",
+ "cadrads_category": "4A",
+ "cadrads_source": "CAD-RADS 2.0 (Cury et al., 2022)",
+ "sis": 5,
+ "sss": 7,
+ "leiden": 10.62,
+ "dominance_assumed": "right",
+ "burden": {
+  "total_plaque_mm3": 49.1,
+  "lap_mm3": 11.4,
+  "vessel_mm3": 1361.0,
+  "plaque_segment_vessel_mm3": 555.2,
+  "lap_burden_pct": 2.05,
+  "percent_atheroma_volume": 3.61
+ },
+ "pcat": {
+  "LAD": {
+   "fai_hu": -86.8,
+   "fat_fraction": 0.561,
+   "s0": 5.0,
+   "s1": 45.0,
+   "vessel_diameter_mm": 3.42,
+   "reliable": true,
+   "kvp_note": "tube voltage unknown: assumed 120 kVp"
+  },
+  "LCX": {
+   "fai_hu": -86.9,
+   "fat_fraction": 0.676,
+   "s0": 5.0,
+   "s1": 45.0,
+   "vessel_diameter_mm": 2.83,
+   "reliable": true,
+   "kvp_note": "tube voltage unknown: assumed 120 kVp"
+  },
+  "RCA": {
+   "fai_hu": -66.9,
+   "fat_fraction": 0.539,
+   "s0": 10.0,
+   "s1": 50.0,
+   "vessel_diameter_mm": 3.03,
+   "reliable": true,
+   "kvp_note": "tube voltage unknown: assumed 120 kVp"
+  }
+ },
+ "plaques": [
+  {
+   "artery": "LAD",
+   "start_idx": 35,
+   "end_idx": 54,
+   "s0": 17.5,
+   "s1": 27.0,
+   "length_mm": 9.5,
+   "segment": "LAD-prox",
+   "segments": [
+    "LAD-prox"
+   ],
+   "centre_idx": 48,
+   "position_xyz": [
+    54.53905562844628,
+    47.68111814497635,
+    62.33454068136169
+   ],
+   "features": {
+    "low_attenuation": true,
+    "positive_remodelling": true,
+    "spotty_calcium": true,
+    "napkin_ring": "not assessed"
+   },
+   "n_features": 3,
+   "high_risk": true,
+   "composition": "mixed",
+   "stenosis_pct": 82.6,
+   "volume_mm3": {
+    "low_attenuation": 10.12,
+    "noncalcified": 13.25,
+    "calcified": 1.38
+   },
+   "lap_cluster_mm3": 3.88,
+   "calcium_extents_mm": [
+    1.72
+   ],
+   "remodelling_index": 1.633,
+   "outer_mm": 5.42,
+   "outer_ref_mm": 3.32,
+   "reference_sides": 2,
+   "detected_by": [
+    "narrowing",
+    "plaque voxels",
+    "outer-wall bulge"
+   ]
+  },
+  {
+   "artery": "LAD",
+   "start_idx": 115,
+   "end_idx": 119,
+   "s0": 57.5,
+   "s1": 59.5,
+   "length_mm": 2.0,
+   "segment": "LAD-dist",
+   "segments": [
+    "LAD-dist"
+   ],
+   "centre_idx": 117,
+   "position_xyz": [
+    31.15267888470611,
+    50.949150201188665,
+    85.98972377135524
+   ],
+   "features": {
+    "low_attenuation": false,
+    "positive_remodelling": false,
+    "spotty_calcium": false,
+    "napkin_ring": "not assessed"
+   },
+   "n_features": 0,
+   "high_risk": false,
+   "composition": "noncalcified",
+   "stenosis_pct": 82.9,
+   "volume_mm3": {
+    "low_attenuation": 0.0,
+    "noncalcified": 3.62,
+    "calcified": 0.0
+   },
+   "lap_cluster_mm3": 0.0,
+   "calcium_extents_mm": [],
+   "remodelling_index": 0.969,
+   "outer_mm": 2.16,
+   "outer_ref_mm": 2.23,
+   "reference_sides": 2,
+   "detected_by": [
+    "narrowing",
+    "plaque voxels"
+   ]
+  },
+  {
+   "artery": "LCX",
+   "start_idx": 52,
+   "end_idx": 58,
+   "s0": 26.0,
+   "s1": 29.0,
+   "length_mm": 3.0,
+   "segment": "LCX-mid",
+   "segments": [
+    "LCX-mid"
+   ],
+   "centre_idx": 53,
+   "position_xyz": [
+    49.086173958480074,
+    68.69917233136303,
+    41.33379399596587
+   ],
+   "features": {
+    "low_attenuation": false,
+    "positive_remodelling": true,
+    "spotty_calcium": false,
+    "napkin_ring": "not assessed"
+   },
+   "n_features": 1,
+   "high_risk": false,
+   "composition": "mixed",
+   "stenosis_pct": 0.0,
+   "volume_mm3": {
+    "low_attenuation": 0.5,
+    "noncalcified": 3.12,
+    "calcified": 9.5
+   },
+   "lap_cluster_mm3": 0.12,
+   "calcium_extents_mm": [
+    3.42
+   ],
+   "remodelling_index": 1.34,
+   "outer_mm": 3.38,
+   "outer_ref_mm": 2.52,
+   "reference_sides": 2,
+   "detected_by": [
+    "plaque voxels",
+    "outer-wall bulge"
+   ]
+  },
+  {
+   "artery": "RCA",
+   "start_idx": 60,
+   "end_idx": 69,
+   "s0": 30.0,
+   "s1": 34.5,
+   "length_mm": 4.5,
+   "segment": "RCA-mid",
+   "segments": [
+    "RCA-mid"
+   ],
+   "centre_idx": 65,
+   "position_xyz": [
+    30.7292357295003,
+    14.521049325314305,
+    48.779113577867626
+   ],
+   "features": {
+    "low_attenuation": false,
+    "positive_remodelling": false,
+    "spotty_calcium": true,
+    "napkin_ring": "not assessed"
+   },
+   "n_features": 1,
+   "high_risk": false,
+   "composition": "noncalcified",
+   "stenosis_pct": 46.7,
+   "volume_mm3": {
+    "low_attenuation": 0.75,
+    "noncalcified": 6.62,
+    "calcified": 0.25
+   },
+   "lap_cluster_mm3": 0.0,
+   "calcium_extents_mm": [
+    1.0
+   ],
+   "remodelling_index": 0.935,
+   "outer_mm": 2.81,
+   "outer_ref_mm": 3.01,
+   "reference_sides": 2,
+   "detected_by": [
+    "narrowing",
+    "plaque voxels"
+   ]
+  }
+ ],
+ "markers": [
+  {
+   "key": "hrp",
+   "name": "High-risk plaque",
+   "value": 1,
+   "display": "1 plaque(s) with 2+ high-risk features",
+   "status": "present",
+   "threshold": ">= 2 of: low-attenuation, remodelling, spotty calcium",
+   "source": "CAD-RADS 2.0 (Cury et al., 2022): high-risk plaque = 2 or more high-risk features in one plaque",
+   "note": null
+  },
+  {
+   "key": "lap_burden",
+   "name": "Low-attenuation plaque burden",
+   "value": 2.05,
+   "display": "2.0% of vessel volume",
+   "status": "absent",
+   "threshold": "> 4%",
+   "source": "Low-attenuation plaque burden > 4% of vessel volume (SCOT-HEART, Williams, Circulation 2020)",
+   "note": null
+  },
+  {
+   "key": "tpv",
+   "name": "Total plaque volume",
+   "value": 49.1,
+   "display": "49 mm3",
+   "status": "absent",
+   "threshold": ">= 238.5 mm3",
+   "source": "Total plaque volume >= 238.5 mm3 (SCOT-HEART, Lin, Lancet Digital Health 2022)",
+   "note": null
+  },
+  {
+   "key": "fai_rca",
+   "name": "Fat inflammation around the RCA",
+   "value": -66.9,
+   "display": "-66.9 HU",
+   "status": "present",
+   "threshold": ">= -70.1 HU",
+   "source": "Pericoronary fat attenuation, RCA 10-50 mm, >= -70.1 HU (CRISP-CT, Oikonomou, Lancet 2018)",
+   "note": "tube voltage unknown: assumed 120 kVp"
+  },
+  {
+   "key": "fai_lad",
+   "name": "Fat inflammation around the LAD",
+   "value": -86.8,
+   "display": "-86.8 HU",
+   "status": "absent",
+   "threshold": ">= -79.1 HU",
+   "source": "Pericoronary fat attenuation, proximal LAD 0-40 mm, >= -79.1 HU (CRISP-CT letter, JACC 2020)",
+   "note": "tube voltage unknown: assumed 120 kVp"
+  },
+  {
+   "key": "leiden",
+   "name": "Leiden CCTA risk score",
+   "value": 10.62,
+   "display": "10.6: intermediate (6-20)",
+   "status": "present",
+   "threshold": "> 5 (6-20), > 20 high",
+   "source": "Leiden CCTA risk score; categories 0-5 / 6-20 / >20 (van Rosendael, JACC CV Imaging 2019)",
+   "note": null
+  }
+ ],
+ "summary": "3 of 6 assessed risk markers present",
+ "segments_scct": {
+  "proximal RCA": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "mid RCA": {
+   "plaque": true,
+   "pct": 46.7,
+   "soft": 8.63,
+   "calc": 0.25
+  },
+  "distal RCA": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "R-PDA": {
+   "plaque": false,
+   "pct": 5.6,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "left main": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "proximal LAD": {
+   "plaque": true,
+   "pct": 82.6,
+   "soft": 23.869999999999997,
+   "calc": 1.38
+  },
+  "mid LAD": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "distal LAD": {
+   "plaque": true,
+   "pct": 0.0,
+   "soft": 3.62,
+   "calc": 0.0
+  },
+  "D1": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "proximal LCx": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "OM1": {
+   "plaque": false,
+   "pct": 0.0,
+   "soft": 0.0,
+   "calc": 0.0
+  },
+  "mid/distal LCx": {
+   "plaque": true,
+   "pct": 0.0,
+   "soft": 4.5,
+   "calc": 9.5
+  }
+ }
+}

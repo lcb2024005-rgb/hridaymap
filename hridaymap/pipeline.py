@@ -22,14 +22,17 @@ from .measure.cpr import cpr_from_planes, save_cpr_png
 from .measure.flags import segment_flags
 from .measure.flow_1d import pressure_ratio
 from .measure.plaque import analyse_plaque, per_artery_totals
+from .measure.risk import find_plaques, outer_profile, pericoronary_fat
+from .measure.risk import summarise as summarise_risk
 from .measure.sampling import sample_planes
 from .measure.stenosis import analyse_profile, cadrads, soft_profile, worst_lesion
 from .seg.baseline import intensity_probability, keep_aorta_connected
 from .tree.build import build_tree, tree_to_json
-from .viz.mesh import artery_mesh, export_glb, mask_mesh
+from .viz.mesh import artery_mesh, export_glb, mask_mesh, risk_colour
 from .viz.report import render_report
 
-STAGES = ("Load and crop", "Segment arteries", "Vessel tree", "Measure narrowing", "Plaque", "Present")
+STAGES = ("Load and crop", "Segment arteries", "Vessel tree", "Measure narrowing",
+          "Plaque and risk markers", "Present")
 
 
 def _segments_for(a):
@@ -63,7 +66,9 @@ def _snapshot(cpr, les, path, row_mm, col_mm, window_mm=10.0):
 
 
 def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint=None,
-                 cfg=DEFAULT, progress=None, case_id=None, save_volumes=True):
+                 cfg=DEFAULT, progress=None, case_id=None, save_volumes=True, kvp=None):
+    """kvp: tube voltage of the scan (read from DICOM when possible). Pericoronary fat
+    cut-offs are validated at 100 and 120 kVp only."""
     out = Path(out_dir)
     for k in range(1, 7):
         (out / f"stage{k}").mkdir(parents=True, exist_ok=True)
@@ -84,8 +89,10 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     # ---------------- 1. load and crop ----------------
     with stage(0) as st:
         if case is None:
+            from .data.io import read_kvp
             from .data.preprocess import preprocess_case
             case = preprocess_case(input_path, masks_dir=masks_dir, cfg=cfg)
+            kvp = kvp if kvp is not None else read_kvp(input_path)
         ct, sp, masks = case["ct"], tuple(case["spacing"]), case["masks"]
         blood = aortic_blood_pool(ct, masks["aorta"], sp, cfg)
         if save_volumes:
@@ -128,14 +135,17 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
 
     # ---------------- 4. narrowing + CPR ----------------
     arts, lesions, segments = [], [], []
+    junctions = _junctions(tree["arteries"])
     with stage(3) as st:
         for a in tree["arteries"]:
             meas = soft_profile(prob, sp, a["points"], a["tangents"], cfg)
             # a side branch's first mm still cut through its parent: start measuring after
-            an = analyse_profile(a["s"], meas["diam"], cfg,
-                                 start_mm=3.0 if a["kind"] == "side" else None)
+            start = 3.0 if a["kind"] == "side" else 0.0
+            an = analyse_profile(a["s"], meas["diam"], cfg, start_mm=start or None)
             planes_ct = sample_planes(ct, sp, a["points"], meas["r"], meas["s"],
                                       cfg.plane_half_mm, cfg.plane_step_mm, cval=-1000.0)
+            outer = outer_profile(planes_ct, meas["diam"], an["ref"], a["s"], cfg, start,
+                                  junctions.get(a["name"], ()))
             views = cpr_from_planes(planes_ct)
             np.save(out / f"stage4/xsec_{a['name']}.npy", views["xsec"])
             cpr_meta = save_cpr_png(views["cpr_r"], out / f"stage4/cpr_{a['name']}.png",
@@ -170,12 +180,13 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                 flow = pressure_ratio(a["s"], d_flow, [l for l in a_les if not l["at_bridged_gap"]])
             arts.append({**a, "diam": meas["diam"], "ref": an["ref"], "pct_point": an["pct_point"],
                          "lesions": a_les, "segment_arr": seg_arr, "segments": segs,
-                         "c_prob": c_prob, "c_dis": c_dis, "cpr_meta": cpr_meta, "flow": flow})
+                         "c_prob": c_prob, "c_dis": c_dis, "cpr_meta": cpr_meta, "flow": flow,
+                         "outer": outer})
             lesions += a_les
         st["message"] = (f"{len(lesions)} narrowing(s); worst "
                          f"{max([l['stenosis_pct'] for l in lesions], default=0):.0f}%")
 
-    # ---------------- 5. plaque ----------------
+    # ---------------- 5. plaque and risk markers ----------------
     with stage(4) as st:
         thr = thresholds(blood["mean"], cfg)
         thr_fixed = thresholds(blood["mean"], cfg, mode="fixed")
@@ -183,7 +194,8 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                     for a in arts if a["kind"] == "main"}
         scan_flags, art_flags = contrast_checks(blood, proximal, cfg)
         plaque_in = [{"name": a["name"], "points": a["points"], "tangents": a["tangents"],
-                      "d_ref": a["ref"], "segment": a["segment_arr"].astype(str)} for a in arts]
+                      "d_ref": a["ref"], "segment": a["segment_arr"].astype(str),
+                      "r_wall": a["outer"]["r_wall"], "own": _owned_points(a)} for a in arts]
         plaque = analyse_plaque(ct, keep, sp, plaque_in, {a["name"]: thr for a in arts}, masks, cfg)
         plaque_fixed = analyse_plaque(ct, keep, sp, plaque_in, {a["name"]: thr_fixed for a in arts},
                                       masks, cfg)
@@ -196,7 +208,32 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
              "segments_fixed": plaque_fixed["segments"], "per_artery": totals}, indent=1))
         ca = sum(v["calcified"] for v in plaque["segments"].values())
         nc = sum(v["noncalcified"] + v["low_attenuation"] for v in plaque["segments"].values())
-        st["message"] = f"plaque: {nc:.0f} mm3 non-calcified, {ca:.0f} mm3 calcified"
+
+        # risk markers: plaques one by one, vessel volume, pericoronary fat
+        vox = plaque["voxels"]
+        plaques, vessel_by_segment, pcat = [], {}, {}
+        for i, a in enumerate(arts):
+            sub = None if vox is None else {k: v[vox["artery"] == i] for k, v in vox.items()}
+            a["plaques"], _ = find_plaques(a, a["outer"], sub, sp, cfg)
+            plaques += a["plaques"]
+            o = a["outer"]
+            d_vessel = np.where(np.isfinite(o["d_outer"]), o["d_outer"] - 2 * o["pv_offset"], a["ref"])
+            d_vessel = np.maximum(d_vessel, a["diam"])
+            own = _owned_points(a)
+            if a["kind"] == "side":
+                own &= a["s"] >= 3.0
+            per_point = np.pi / 4 * d_vessel ** 2 * cfg.step_mm
+            for name in np.unique(a["segment_arr"][own].astype(str)):
+                sel = own & (a["segment_arr"].astype(str) == name)
+                vessel_by_segment[name] = vessel_by_segment.get(name, 0.0) + float(per_point[sel].sum())
+            a["d_fat_boundary"] = np.where(np.isfinite(o["d_outer"]), o["d_outer"], a["ref"] + 2 * o["pv_offset"])
+            if a["kind"] == "main":
+                s0 = 10.0 if a["name"] == "RCA" else a["lm_mm"]      # CRISP-CT segments
+                pcat[a["name"]] = pericoronary_fat(ct, sp, a["points"], a["tangents"], a["s"],
+                                                   a["d_fat_boundary"], s0, s0 + 40.0, kvp)
+        hrp = sum(p["high_risk"] for p in plaques)
+        st["message"] = (f"plaque: {nc:.0f} mm3 non-calcified, {ca:.0f} mm3 calcified; "
+                         f"{len(plaques)} plaque(s), {hrp} high-risk")
 
     # ---------------- 6. present ----------------
     with stage(5) as st:
@@ -217,12 +254,20 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                        "mean_disagreement": round(float(a["c_dis"][sel].mean()), 3) if sel.any() else 0.0}
                 row["flags"] = segment_flags(row, a, row["plaque"], scan_flags, art_flags, cfg)
                 seg_rows.append(row)
+        nondiagnostic = sorted({l["segment"] for l in lesions if l["at_bridged_gap"]})
+        risk = summarise_risk(seg_rows, plaques, plaque["segments"], vessel_by_segment, pcat,
+                              nondiagnostic)
+        (out / "stage5/risk.json").write_text(json.dumps(risk, indent=1, default=_json_default))
 
-        # 3D meshes for the workstation
-        all_pts = np.concatenate([a["points"] for a in arts]) if arts else np.zeros((0, 3))
-        all_pct = np.concatenate([a["pct_point"] for a in arts]) if arts else np.zeros(0)
+        # 3D meshes for the workstation: coloured by narrowing, and by plaque risk
+        # the left main is coloured from the LAD path only (the LCX path repeats it)
+        all_pts = np.concatenate([a["points"][_owned_points(a)] for a in arts]) if arts else np.zeros((0, 3))
+        all_pct = np.concatenate([a["pct_point"][_owned_points(a)] for a in arts]) if arts else np.zeros(0)
         if len(all_pts):
             export_glb(artery_mesh(prob, keep, sp, all_pts, all_pct), out / "stage6/arteries.glb")
+            risk_class = np.concatenate([_risk_class(a)[_owned_points(a)] for a in arts])
+            export_glb(artery_mesh(prob, keep, sp, all_pts, risk_class, colour=risk_colour),
+                       out / "stage6/arteries_risk.glb")
         export_glb(mask_mesh(masks["aorta"], sp, (200, 80, 80, 255)), out / "stage6/aorta.glb")
         export_glb(mask_mesh(masks["heart"], sp, (190, 120, 110, 255), step=3, smooth=1.5),
                    out / "stage6/heart.glb")
@@ -251,10 +296,17 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             "cpr": {"file": f"stage4/cpr_{a['name']}.png", **a["cpr_meta"], "row_mm": cfg.step_mm},
             "n_xsec": int(len(a["s"])), "xsec_mm": cfg.plane_half_mm * 2,
             "flags": sorted({f["kind"] for r in seg_rows if r["artery"] == a["name"] for f in r["flags"]}),
+            "plaques": [{k: p[k] for k in ("start_idx", "end_idx", "centre_idx", "high_risk",
+                                           "n_features", "features", "composition", "segment")}
+                        | {"remodelling_index": p.get("remodelling_index")} for p in a["plaques"]],
         } for a in arts], "meshes": {"arteries": "stage6/arteries.glb", "aorta": "stage6/aorta.glb",
-                                    "heart": "stage6/heart.glb"}}
-        (out / "stage6/viewer.json").write_text(json.dumps(viewer))
-        st["message"] = "3D map, straightened views and report ready"
+                                    "heart": "stage6/heart.glb",
+                                    "arteries_risk": "stage6/arteries_risk.glb"},
+            "risk": {"disclaimer": risk["disclaimer"], "cadrads": risk["cadrads"],
+                     "summary": risk["summary"], "markers": risk["markers"],
+                     "sleeves": _pcat_sleeves(arts, pcat)}}
+        (out / "stage6/viewer.json").write_text(json.dumps(viewer, default=_json_default))
+        st["message"] = f"3D map, straightened views and report ready; CAD-RADS {risk['cadrads']}"
 
     results = {
         "disclaimer": DISCLAIMER,
@@ -264,7 +316,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                         "proximal_lumen_hu": proximal},
         "scan_flags": scan_flags, "arteries": art_rows, "segments": seg_rows,
         "lesions": [{k: v for k, v in l.items() if k not in ("start_idx", "end_idx")} for l in lesions],
-        "warnings": tree["warnings"], "timing": timing,
+        "risk": risk, "warnings": tree["warnings"], "timing": timing,
         "total_seconds": round(time.time() - t_start, 2),
     }
     if case.get("truth"):
@@ -273,6 +325,52 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     render_report(results, out / "report.html", out)
     emit({"type": "done", "total_seconds": results["total_seconds"]})
     return results
+
+
+def _junctions(arteries):
+    """Arc positions (mm) on each artery where a branch leaves it: outer-wall bulges there
+    are the branch, not remodelling."""
+    out = {a["name"]: [a["lm_mm"]] if a["lm_mm"] > 0 else [] for a in arteries}
+    by_name = {a["name"]: a for a in arteries}
+    for a in arteries:
+        parent = by_name.get(a["parent"]) if a["parent"] != "LM" else by_name.get("LAD")
+        if parent is None:
+            continue
+        i = int(np.argmin(np.linalg.norm(parent["points"] - a["points"][0], axis=1)))
+        out[parent["name"]].append(float(parent["s"][i]))
+    return out
+
+
+def _owned_points(a):
+    """Centreline points that belong to this artery: the left main stretch of the LCX path
+    duplicates the LAD path, so only the LAD owns it (plaque voxels, volumes, colours)."""
+    return a["s"] >= (a["lm_mm"] if a["name"] != "LAD" else 0.0)
+
+
+def _risk_class(a):
+    """Per centreline point: 0 no plaque, 1 plaque, 2 high-risk plaque."""
+    cls = np.zeros(len(a["s"]))
+    for p in a["plaques"]:
+        cls[p["start_idx"]:p["end_idx"] + 1] = np.maximum(cls[p["start_idx"]:p["end_idx"] + 1],
+                                                          2 if p["high_risk"] else 1)
+    return cls
+
+
+def _pcat_sleeves(arts, pcat):
+    """Centreline pieces and radii for drawing the pericoronary-fat region in 3D."""
+    out = []
+    for a in arts:
+        p = pcat.get(a["name"])
+        cut = {"RCA": -70.1, "LAD": -79.1}.get(a["name"])
+        if not p or p.get("fai_hu") is None or cut is None:   # no published cut-off: no sleeve
+            continue
+        sel = (a["s"] >= p["s0"]) & (a["s"] <= p["s1"])
+        out.append({"artery": a["name"], "points_xyz": np.round(a["points"][sel][:, ::-1], 2).tolist(),
+                    "radius_mm": round(float(np.nanmean(a["d_fat_boundary"][sel])) / 2
+                                       + p["vessel_diameter_mm"], 2),
+                    "fai_hu": p["fai_hu"], "cutoff_hu": cut, "reliable": p["reliable"],
+                    "high": bool(p["reliable"] and p["fai_hu"] >= cut)})
+    return out
 
 
 def _match_truth(truth, lesions):
@@ -306,20 +404,23 @@ def main():
     ap.add_argument("--demo", action="store_true", help="run on a synthetic heart CT")
     ap.add_argument("--rotation", default=None, help="demo: 'random' to rotate the heart")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--kvp", type=float, help="tube voltage, if not readable from DICOM")
+    ap.add_argument("--healthy-fat", action="store_true",
+                    help="demo: do not add inflamed fat around the proximal RCA")
     ap.add_argument("--out", default="results/demo")
     args = ap.parse_args()
     log = lambda e: print(e["stage"], e["status"], e.get("seconds", ""), e.get("message", "")) \
         if e["type"] == "stage" else print("done in", e["total_seconds"], "s")
     if args.demo:
         from .phantom.synthetic_ct import generate
-        case = generate(args.seed, rotation=args.rotation, gap=True)
+        case = generate(args.seed, rotation=args.rotation, gap=True, inflamed=not args.healthy_fat)
         run_pipeline(args.out, case=case, checkpoint=args.checkpoint, progress=log,
                      case_id=f"synthetic-{args.seed}")
     else:
         if not args.input:
             ap.error("--input or --demo is required")
         run_pipeline(args.out, input_path=args.input, masks_dir=args.masks,
-                     checkpoint=args.checkpoint, progress=log)
+                     checkpoint=args.checkpoint, progress=log, kvp=args.kvp)
     print("report:", Path(args.out) / "report.html")
 
 

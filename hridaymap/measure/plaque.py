@@ -1,9 +1,10 @@
 """Plaque type and volume per segment (week 6).
 
 Wall region: voxels outside the lumen but within the *reference* (healthy) vessel radius
-at the nearest centreline point - i.e. where lumen should be but is not - plus a small
-outer reach for calcium, which blooms. This is an approximation: plaque that grows
-outward (positive remodelling) beyond the reference wall is missed.
+at the nearest centreline point - i.e. where lumen should be but is not - extended to the
+measured outer wall where the vessel bulges outward (positive remodelling, see
+risk.outer_profile), plus a small outer reach for calcium, which blooms. Approximate where
+the outer wall cannot be measured (arteries lying on muscle).
 """
 import numpy as np
 from scipy import ndimage
@@ -20,7 +21,7 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     sp = np.asarray(spacing, float)
     voxel_mm3 = float(np.prod(sp))
     if not arteries:
-        return {"segments": {}, "labels": np.zeros(lumen.shape, np.uint8)}
+        return {"segments": {}, "labels": np.zeros(lumen.shape, np.uint8), "voxels": None}
     reach = max(float(np.max(a["d_ref"])) / 2 for a in arteries) + cfg.calcium_reach_mm + 0.5
     dist_lumen = ndimage.distance_transform_edt(~lumen, sampling=sp)
     blocked = masks["aorta"].copy()
@@ -30,14 +31,22 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     cand = (dist_lumen > 0) & (dist_lumen <= reach) & ~ndimage.binary_dilation(blocked, iterations=2)
     vox = np.argwhere(cand)
     out_segments, labels = {}, np.zeros(lumen.shape, np.uint8)
-    if len(vox) == 0 or not arteries:
-        return {"segments": out_segments, "labels": labels}
+    if len(vox) == 0:
+        return {"segments": out_segments, "labels": labels, "voxels": None}
 
-    pts = np.concatenate([a["points"] for a in arteries])
-    tans = np.concatenate([a["tangents"] for a in arteries])
-    r_ref = np.concatenate([a["d_ref"] / 2 for a in arteries])
-    seg = np.concatenate([a["segment"] for a in arteries])
-    owner = np.concatenate([[a["name"]] * len(a["points"]) for a in arteries])
+    # "own" drops points another artery already covers (the LCX path's left main), so each
+    # voxel has exactly one owner
+    own = [np.asarray(a.get("own", np.ones(len(a["points"]), bool))) for a in arteries]
+    cat = lambda key: np.concatenate([np.asarray(a[key])[o] for a, o in zip(arteries, own)])
+    pts, tans, seg = cat("points"), cat("tangents"), cat("segment")
+    r_ref = cat("d_ref") / 2
+    # soft-plaque wall radius per point: the reference wall, or the measured outer wall
+    # where the vessel bulges outward (positive remodelling; see risk.outer_wall)
+    r_wall = np.concatenate([np.asarray(a.get("r_wall", a["d_ref"] / 2 - cfg.pv_guard_mm))[o]
+                             for a, o in zip(arteries, own)])
+    owner = np.concatenate([[a["name"]] * int(o.sum()) for a, o in zip(arteries, own)])
+    art_idx = np.concatenate([[i] * int(o.sum()) for i, o in enumerate(own)])
+    local_idx = np.concatenate([np.flatnonzero(o) for o in own])
     tree = cKDTree(pts)
     p = vox * sp
     d, k = tree.query(p, distance_upper_bound=reach + 1.0)
@@ -55,9 +64,9 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     lap_cut = np.array([thr_by_artery[o]["lap"] for o in owner])[k]
     floor = np.array([thr_by_artery[o]["fat_floor"] for o in owner])[k]
     # healthy lumen edges blur into a thin rim of in-between HU; only count soft plaque
-    # clearly inside the reference wall
-    wall = inside_slab & (radial <= r_ref[k] - cfg.pv_guard_mm)
-    ca_zone = inside_slab & (radial <= r_ref[k] + cfg.calcium_reach_mm)
+    # clearly inside the wall
+    wall = inside_slab & (radial <= r_wall[k])
+    ca_zone = inside_slab & (radial <= np.maximum(r_ref[k], r_wall[k]) + cfg.calcium_reach_mm)
     is_ca = ca_zone & (hu >= ca_lower)
     is_nc = wall & ~is_ca & (hu >= lap_cut) & (hu < nc_upper)
     is_lap = wall & ~is_ca & (hu >= floor) & (hu < lap_cut)
@@ -73,7 +82,13 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     for v in out_segments.values():
         for key in v:
             v[key] = round(v[key], 2)
-    return {"segments": out_segments, "labels": labels}
+    any_plaque = is_lap | is_nc | is_ca
+    types = np.select([is_lap, is_nc, is_ca], [1, 2, 3])[any_plaque]
+    voxels = {"vox": vox[any_plaque], "type": types, "hu": hu[any_plaque],
+              "artery": art_idx[k[any_plaque]], "point": local_idx[k[any_plaque]],
+              "touching_lumen": touching[any_plaque],
+              "wall_margin": (r_wall[k] - radial)[any_plaque]}   # mm inside the outer wall
+    return {"segments": out_segments, "labels": labels, "voxels": voxels}
 
 
 def per_artery_totals(segment_volumes, segment_to_artery):

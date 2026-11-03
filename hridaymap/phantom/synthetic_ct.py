@@ -33,14 +33,20 @@ VESSELS = {  # name -> (control points, proximal radius, distal radius, parent)
     "RV1": ([(-13, -30.5, 1), (-4, -28.5, 5.5), (6, -25.5, 9)], 1.0, 0.7, "RCA"),
 }
 
-DEFAULT_LESIONS = [  # vessel, position (fraction of length), % diameter stenosis, length, plaque
-    {"vessel": "LAD", "at": 0.30, "pct": 60.0, "length_mm": 7.0, "plaque": "noncalcified"},
+# vessel, position (fraction of length), % diameter stenosis, length, plaque type.
+# Optional: "remodel" = outer wall / reference radius at the lesion centre (positive
+# remodelling when > 1.1), "spotty" = add a small (<3 mm) calcium nodule.
+DEFAULT_LESIONS = [
+    # high-risk plaque: low-attenuation core + positive remodelling + spotty calcium
+    {"vessel": "LAD", "at": 0.30, "pct": 60.0, "length_mm": 7.0, "plaque": "lowattenuation",
+     "remodel": 1.35, "spotty": True},
     {"vessel": "RCA", "at": 0.45, "pct": 75.0, "length_mm": 8.0, "plaque": "mixed"},
     {"vessel": "LCX", "at": 0.50, "pct": 30.0, "length_mm": 5.0, "plaque": "calcified"},
 ]
 
 HU = {"lung": -750.0, "fat": -90.0, "myocardium": 110.0, "noncalcified": 55.0,
-      "lowatt": 5.0, "calcified": 900.0}
+      "lowattenuation": 5.0, "calcified": 900.0, "inflamed_fat": -62.0}
+CALCIUM_RADIUS = {"calcified": 1.6, "mixed": 0.8, "spotty": 0.9}   # mm (spotty: <3 mm across)
 
 
 def _ellipsoid_value(q, centre, axes):
@@ -58,8 +64,10 @@ def default_rotation():
 
 
 def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
-             psf_sigma_mm=0.35, lesions=None, gap=False):
-    """Returns dict(ct, spacing, label, masks, truth). rotation: None | 'random' | 3x3."""
+             psf_sigma_mm=0.35, lesions=None, gap=False, inflamed=False):
+    """Returns dict(ct, spacing, label, masks, truth). rotation: None | 'random' | 3x3.
+    inflamed=True raises the fat around the proximal RCA (10-50 mm) to -62 HU, as seen
+    around inflamed arteries (pericoronary fat attenuation)."""
     rng = np.random.default_rng(seed)
     lesions = DEFAULT_LESIONS if lesions is None else lesions
     if rotation is None:
@@ -75,7 +83,8 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
         pts, tan, s = smooth_curve(ctrl, step=0.1)
         r_ref = r0 + (r1 - r0) * s / s[-1]
         vessels[name] = {"pts": pts, "tan": tan, "s": s, "r_ref": r_ref, "r": r_ref.copy(),
-                         "parent": parent, "plaque": np.zeros(len(s), "U12")}
+                         "r_outer": r_ref.copy(), "parent": parent,
+                         "plaque": np.zeros(len(s), "U16")}
     truth_lesions = []
     for les in lesions:
         v = vessels[les["vessel"]]
@@ -83,6 +92,8 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
         L = les["length_mm"]
         bump = np.where(np.abs(v["s"] - s0) < L / 2, np.cos(np.pi * (v["s"] - s0) / L) ** 2, 0)
         v["r"] = v["r"] * (1 - les["pct"] / 100 * bump)
+        remodel = les.get("remodel", 1.0)
+        v["r_outer"] = np.maximum(v["r_outer"], v["r_ref"] * (1 + (remodel - 1) * bump))
         v["plaque"][bump > 0.02] = les["plaque"]
         i0 = int(np.argmin(np.abs(v["s"] - s0)))
         truth_lesions.append({**les, "s_mm": float(s0), "point_heart": v["pts"][i0].tolist()})
@@ -133,32 +144,46 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
     truth_vessels = {}
     calc_spheres = []
     for les in truth_lesions:
+        v = vessels[les["vessel"]]
+        i0 = int(np.argmin(np.abs(v["s"] - les["s_mm"])))
+        normal = np.cross(v["tan"][i0], [0.3, 0.5, 0.8])
+        normal /= np.linalg.norm(normal)
+        nodules = []
         if les["plaque"] in ("calcified", "mixed"):
-            v = vessels[les["vessel"]]
-            i0 = int(np.argmin(np.abs(v["s"] - les["s_mm"])))
-            normal = np.cross(v["tan"][i0], [0.3, 0.5, 0.8])
-            normal /= np.linalg.norm(normal)
-            centre = v["pts"][i0] + normal * v["r_ref"][i0] * 0.95
-            calc_spheres.append((centre @ R.T + t_shift, 1.1 if les["plaque"] == "calcified" else 0.8))
+            rad = CALCIUM_RADIUS[les["plaque"]]
+            nodules.append((normal, v["r_ref"][i0] * 0.95 + max(0.0, rad - 1.0), rad))
+        if les.get("spotty"):
+            rad = CALCIUM_RADIUS["spotty"]
+            nodules.append((-normal, v["r_outer"][i0] - rad, rad))  # inside the plaque
+        for direction, offset, rad in nodules:
+            calc_spheres.append(((v["pts"][i0] + direction * offset) @ R.T + t_shift, rad))
     cavities = masks["aorta"] | masks["LV"] | masks["RV"] | masks["LA"] | masks["RA"]
     tubes = {}
     for name, v in vessels.items():
         pts = v["pts"] @ R.T + t_shift
-        tubes[name] = (pts,) + tube_fraction(shape, sp, pts, v["r"], margin=2.0,
-                                             extra=float(v["r_ref"].max() - v["r"].min()))
+        extra = float(v["r_outer"].max() - v["r"].min()) + (7.0 if inflamed and name == "RCA" else 0.0)
+        tubes[name] = (pts,) + tube_fraction(shape, sp, pts, v["r"], margin=2.0, extra=extra)
     # three passes so one vessel's fat sleeve never paints over another's lumen
     for name, v in vessels.items():
         _, sl, frac, dist, near = tubes[name]
         sub = ct[sl]
-        sleeve = (dist < v["r_ref"][near] + 1.2) & ~cavities[sl]
+        sleeve = (dist < v["r_outer"][near] + 1.2) & ~cavities[sl]
         sub[sleeve & (sub > HU["fat"])] = HU["fat"]
+    if inflamed:
+        _, sl, frac, dist, near = tubes["RCA"]
+        v = vessels["RCA"]
+        sub = ct[sl]
+        zone = (dist <= v["r_outer"][near] + 6.0) & (v["s"][near] >= 8) & (v["s"][near] <= 52)
+        sub[zone & (sub == HU["fat"])] = HU["inflamed_fat"]
     for name, v in vessels.items():
         _, sl, frac, dist, near = tubes[name]
         sub = ct[sl]
         ptype = v["plaque"][near]
-        in_wall = (dist > v["r"][near]) & (dist <= v["r_ref"][near] + 0.15) & (ptype != "") \
+        in_wall = (dist > v["r"][near]) & (dist <= v["r_outer"][near] + 0.15) & (ptype != "") \
             & ~cavities[sl]
-        sub[in_wall] = HU["noncalcified"]   # calcified lesions also get a soft rim; Ca added below
+        lowatt = ptype == "lowattenuation"
+        sub[in_wall & ~lowatt] = HU["noncalcified"]   # calcified lesions get a soft rim; Ca below
+        sub[in_wall & lowatt] = HU["lowattenuation"]
     for name, v in vessels.items():
         pts, sl, frac, dist, near = tubes[name]
         sub = ct[sl]
@@ -172,7 +197,7 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
         label_frac[sl] = np.maximum(label_frac[sl], f)
         truth_vessels[name] = {"points": pts.tolist(), "s": v["s"].tolist(),
                                "r_ref": v["r_ref"].tolist(), "r": v["r"].tolist(),
-                               "parent": v["parent"]}
+                               "r_outer": v["r_outer"].tolist(), "parent": v["parent"]}
     if calc_spheres:
         for centre, rad in calc_spheres:
             lo = np.maximum(np.floor((centre - rad - 1) / sp).astype(int), 0)
@@ -193,4 +218,5 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
     return {"ct": ct.astype(np.float32), "spacing": tuple(sp), "label": label, "masks": masks,
             "oracle_prob": oracle.astype(np.float32),
             "truth": {"vessels": truth_vessels, "lesions": truth_lesions, "rotation": R.tolist(),
-                      "blood_hu": blood_hu, "calcium_spheres": [(c.tolist(), r) for c, r in calc_spheres]}}
+                      "blood_hu": blood_hu, "inflamed_rca": bool(inflamed),
+                      "calcium_spheres": [(c.tolist(), r) for c, r in calc_spheres]}}

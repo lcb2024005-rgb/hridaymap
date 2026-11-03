@@ -85,7 +85,8 @@ def info():
 
 
 @app.post("/api/demo")
-def start_demo(seed: int = 0, rotate: bool = False, segmenter: str = "baseline", gap: bool = True):
+def start_demo(seed: int = 0, rotate: bool = False, segmenter: str = "baseline", gap: bool = True,
+               inflamed: bool = True):
     if segmenter not in ("baseline", "oracle", "unet"):
         raise HTTPException(400, "segmenter must be baseline, oracle or unet")
     if segmenter == "unet" and not CHECKPOINT:
@@ -95,7 +96,7 @@ def start_demo(seed: int = 0, rotate: bool = False, segmenter: str = "baseline",
     def work(progress):
         from ..phantom.synthetic_ct import generate
         progress({"type": "info", "message": "Generating synthetic CT"})
-        case = generate(seed, rotation="random" if rotate else None, gap=gap)
+        case = generate(seed, rotation="random" if rotate else None, gap=gap, inflamed=inflamed)
         ckpt = {"baseline": None, "oracle": "oracle", "unet": CHECKPOINT}[segmenter]
         run_pipeline(job["dir"], case=case, checkpoint=ckpt, progress=progress,
                      case_id=f"synthetic-{seed}")

@@ -3,7 +3,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const $ = (id) => document.getElementById(id);
-const state = { job: null, results: null, viewer: null, sel: null, samples: [], arteryMesh: null, hotspots: [] };
+const state = { job: null, results: null, viewer: null, sel: null, samples: [], arteryMesh: null,
+  hotspots: [], mode: "narrowing", layers: { narrowing: [], risk: [] }, meshes: {} };
 window.hridaymap = state;  // handy for debugging from the browser console
 
 // ---------------------------------------------------------------- progress panel
@@ -131,31 +132,57 @@ const fileUrl = (p) => `/api/jobs/${state.job}/file/${p}`;
 async function loadMeshes(viewer) {
   world.clear();
   state.hotspots = [];
+  state.layers = { narrowing: [], risk: [] };
   const loader = new GLTFLoader();
-  const load = (p) => new Promise((ok, bad) => loader.load(fileUrl(p), (g) => ok(g.scene), undefined, bad));
-  const [arteries, aorta, heart] = await Promise.all([viewer.meshes.arteries, viewer.meshes.aorta,
-    viewer.meshes.heart].map(load));
-  for (const root of [arteries, aorta, heart]) root.traverse((o) => {
+  const load = (p) => p ? new Promise((ok, bad) => loader.load(fileUrl(p), (g) => ok(g.scene), undefined, bad))
+    : Promise.resolve(null);
+  const [arteries, aorta, heart, arteriesRisk] = await Promise.all([viewer.meshes.arteries,
+    viewer.meshes.aorta, viewer.meshes.heart, viewer.meshes.arteries_risk].map(load));
+  for (const root of [arteries, aorta, heart, arteriesRisk]) if (root) root.traverse((o) => {
     if (o.isMesh && !o.geometry.attributes.normal) o.geometry.computeVertexNormals();
   });
-  arteries.traverse((o) => { if (o.isMesh) {
-    o.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 });
-    state.arteryMesh = o; } });
+  const vesselMaterial = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 });
+  arteries.traverse((o) => { if (o.isMesh) { o.material = vesselMaterial(); state.meshes.narrowing = o; } });
+  if (arteriesRisk) {
+    arteriesRisk.traverse((o) => { if (o.isMesh) { o.material = vesselMaterial(); state.meshes.risk = o; } });
+    world.add(arteriesRisk);
+    state.layers.risk.push(arteriesRisk);
+  }
+  state.layers.narrowing.push(arteries);
+  state.arteryMesh = state.meshes.narrowing;
   aorta.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
     color: 0xc75050, transparent: true, opacity: 0.35, depthWrite: false }); });
   heart.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
     color: 0xd0a090, transparent: true, opacity: 0.10, depthWrite: false, side: THREE.DoubleSide }); });
   world.add(heart, aorta, arteries);
 
-  for (const a of viewer.arteries) for (const les of a.lesions) {
-    if (les.stenosis_pct < 25) continue;
-    const s = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 12), new THREE.MeshBasicMaterial({
-      color: les.stenosis_pct >= 50 ? 0xff3b3b : 0xffa94d, transparent: true, opacity: 0.85 }));
-    s.position.fromArray(les.position_xyz);
-    s.userData = { artery: a.name, index: les.min_idx };
+  const hotspot = (pos, color, artery, index, layer) => {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 12),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
+    s.position.fromArray(pos);
+    s.userData = { artery, index };
     world.add(s);
     state.hotspots.push(s);
+    state.layers[layer].push(s);
+  };
+  for (const a of viewer.arteries) {
+    for (const les of a.lesions) if (les.stenosis_pct >= 25)
+      hotspot(les.position_xyz, les.stenosis_pct >= 50 ? 0xff3b3b : 0xffa94d, a.name, les.min_idx, "narrowing");
+    for (const p of a.plaques || []) if (p.high_risk)
+      hotspot(a.points_xyz[p.centre_idx], 0xc77dff, a.name, p.centre_idx, "risk");
   }
+  // pericoronary fat region: a see-through sleeve, red where the fat looks inflamed
+  for (const sl of (viewer.risk && viewer.risk.sleeves) || []) {
+    if (sl.points_xyz.length < 4) continue;
+    const curve = new THREE.CatmullRomCurve3(sl.points_xyz.map((p) => new THREE.Vector3(...p)));
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(sl.points_xyz.length, 8), sl.radius_mm, 20, false),
+      new THREE.MeshStandardMaterial({ color: !sl.reliable ? 0x868e96 : sl.high ? 0xff6b6b : 0x4dabf7, transparent: true,
+        opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+    tube.userData.noPick = true;
+    world.add(tube);
+    state.layers.risk.push(tube);
+  }
+  setMode(state.mode);
   const box = new THREE.Box3().setFromObject(arteries);
   const centre = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3()).length();
@@ -174,11 +201,23 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, camera);
-  const hot = ray.intersectObjects(state.hotspots)[0];
+  const hot = ray.intersectObjects(state.hotspots.filter((h) => h.visible))[0];
   if (hot) { select(hot.object.userData.artery, hot.object.userData.index); return; }
   const hit = state.arteryMesh && ray.intersectObject(state.arteryMesh)[0];
   if (hit) { const n = nearestSample(hit.point); if (n) select(n.artery, n.index); }
 });
+
+function setMode(mode) {
+  if (mode === "risk" && !state.meshes.risk) mode = "narrowing";
+  state.mode = mode;
+  for (const [m, objs] of Object.entries(state.layers)) for (const o of objs) o.visible = m === mode;
+  state.arteryMesh = state.meshes[mode] || state.meshes.narrowing;
+  document.querySelectorAll(".view-toggle button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  $("legend-narrowing").hidden = mode !== "narrowing";
+  $("legend-risk").hidden = mode !== "risk";
+}
+document.querySelectorAll(".view-toggle button").forEach((b) =>
+  b.addEventListener("click", () => setMode(b.dataset.mode)));
 
 function nearestSample(p) {
   let best = null, bestD = Infinity;
@@ -230,6 +269,29 @@ function renderSummary() {
   }
   $("report-link").href = fileUrl("report.html");
   $("summary").hidden = false;
+  renderRisk(state.results.risk);
+}
+
+function renderRisk(risk) {
+  if (!risk) { $("risk").hidden = true; return; }
+  $("cadrads").textContent = risk.cadrads;
+  $("risk-summary").textContent = risk.summary;
+  $("risk-disclaimer").textContent = risk.disclaimer;
+  const ul = $("markers");
+  ul.replaceChildren();
+  const label = { present: "present", absent: "absent", not_assessed: "not assessed" };
+  for (const m of risk.markers) {
+    const li = document.createElement("li");
+    li.className = m.status;
+    li.innerHTML = `<span class="dot"></span><span><span class="nm"></span><span class="src"></span></span><span class="val"></span>`;
+    li.querySelector(".nm").textContent = m.name;
+    li.querySelector(".src").textContent = `${label[m.status]}; threshold ${m.threshold}` +
+      (m.note ? `; ${m.note}` : "");
+    li.querySelector(".val").textContent = m.display;
+    li.title = m.source;
+    ul.appendChild(li);
+  }
+  $("risk").hidden = false;
 }
 
 function select(arteryName, index) {
@@ -264,6 +326,15 @@ function select(arteryName, index) {
   ];
   if (les) rows.push(["Lesion", `${les.stenosis_pct.toFixed(0)}% (${les.band})`]);
   if (seg && seg.plaque) rows.push(["Plaque", `${(seg.plaque.noncalcified + seg.plaque.low_attenuation).toFixed(1)} soft / ${seg.plaque.calcified.toFixed(1)} calc mm³`]);
+  const pl = (a.plaques || []).find((p) => index >= p.start_idx - 1 && index <= p.end_idx + 1);
+  if (pl) {
+    const f = pl.features;
+    const yes = [f.low_attenuation && "low-attenuation core",
+      f.positive_remodelling && `positive remodelling (index ${pl.remodelling_index.toFixed(2)})`,
+      f.spotty_calcium && "spotty calcium"].filter(Boolean);
+    rows.push(["High-risk features", yes.length ? yes.join(", ") : "none"]);
+    rows.push(["Plaque type", pl.high_risk ? "high-risk plaque (CAD-RADS HRP)" : pl.composition]);
+  }
   const dl = $("sel-info");
   dl.replaceChildren();
   for (const [k, v] of rows) {

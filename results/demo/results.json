@@ -36,9 +36,9 @@
    "ca_lower": 350.0
   },
   "proximal_lumen_hu": {
-   "LAD": 439.7903747558594,
-   "LCX": 442.4889221191406,
-   "RCA": 444.492431640625
+   "LAD": 438.8982849121094,
+   "LCX": 444.6921081542969,
+   "RCA": 447.66619873046875
   }
  },
  "scan_flags": [],
@@ -50,38 +50,38 @@
    "parent": null,
    "label_conf": 1.0,
    "label_method": "chamber grooves",
-   "length_mm": 79.0,
+   "length_mm": 81.5,
    "lm_mm": 5.0,
    "worst": {
-    "start_idx": 109,
-    "end_idx": 113,
-    "min_idx": 111,
-    "s_mm": 55.5,
+    "start_idx": 115,
+    "end_idx": 119,
+    "min_idx": 117,
+    "s_mm": 58.5,
     "length_mm": 2.0,
-    "d_min_mm": 0.4182971715927124,
-    "d_ref_mm": 2.1447327762842185,
-    "stenosis_pct": 80.5,
+    "d_min_mm": 0.36549124121665955,
+    "d_ref_mm": 2.142928567528724,
+    "stenosis_pct": 82.9,
     "band": "70-99%",
     "cadrads": 4,
     "artery": "LAD",
     "segment": "LAD-dist",
     "at_bridged_gap": true,
     "position_xyz": [
-     31.275687394471475,
-     50.91220857163288,
-     85.91503796920198
+     31.15267888470611,
+     50.949150201188665,
+     85.98972377135524
     ],
-    "snapshot": "stage4/lesion_LAD_1.png"
+    "snapshot": "stage4/lesion_LAD_3.png"
    },
-   "n_lesions": 2,
+   "n_lesions": 4,
    "plaque_total": {
-    "low_attenuation": 0.25,
-    "noncalcified": 15.26,
-    "calcified": 0.0
+    "low_attenuation": 10.12,
+    "noncalcified": 17.87,
+    "calcified": 1.38
    },
-   "proximal_lumen_hu": 439.7903747558594,
+   "proximal_lumen_hu": 438.8982849121094,
    "flow": {
-    "distal": 0.816,
+    "distal": 0.0,
     "experimental": true
    }
   },
@@ -97,13 +97,13 @@
    "worst": null,
    "n_lesions": 0,
    "plaque_total": {
-    "low_attenuation": 0.12,
-    "noncalcified": 3.62,
-    "calcified": 2.12
+    "low_attenuation": 0.5,
+    "noncalcified": 6.26,
+    "calcified": 9.5
    },
-   "proximal_lumen_hu": 442.4889221191406,
+   "proximal_lumen_hu": 444.6921081542969,
    "flow": {
-    "distal": 0.946,
+    "distal": 0.945,
     "experimental": true
    }
   },
@@ -118,7 +118,11 @@
    "lm_mm": 0.0,
    "worst": null,
    "n_lesions": 0,
-   "plaque_total": null,
+   "plaque_total": {
+    "low_attenuation": 0.0,
+    "noncalcified": 1.5,
+    "calcified": 0.0
+   },
    "proximal_lumen_hu": null,
    "flow": null
   },
@@ -151,35 +155,35 @@
    "length_mm": 76.0,
    "lm_mm": 0.0,
    "worst": {
-    "start_idx": 60,
+    "start_idx": 63,
     "end_idx": 69,
-    "min_idx": 66,
-    "s_mm": 33.0,
-    "length_mm": 4.5,
-    "d_min_mm": 1.4075660705566406,
-    "d_ref_mm": 2.6576334715004912,
-    "stenosis_pct": 47.0,
+    "min_idx": 65,
+    "s_mm": 32.5,
+    "length_mm": 3.0,
+    "d_min_mm": 1.4480632543563843,
+    "d_ref_mm": 2.714446553644351,
+    "stenosis_pct": 46.7,
     "band": "25-49%",
     "cadrads": 2,
     "artery": "RCA",
     "segment": "RCA-mid",
     "at_bridged_gap": false,
     "position_xyz": [
-     30.169463235079014,
-     14.508775007453492,
-     48.439980097199346
+     30.7292357295003,
+     14.521049325314305,
+     48.779113577867626
     ],
-    "snapshot": "stage4/lesion_RCA_0.png"
+    "snapshot": "stage4/lesion_RCA_1.png"
    },
-   "n_lesions": 1,
+   "n_lesions": 2,
    "plaque_total": {
-    "low_attenuation": 0.62,
-    "noncalcified": 8.14,
+    "low_attenuation": 1.0,
+    "noncalcified": 11.25,
     "calcified": 0.25
    },
-   "proximal_lumen_hu": 444.492431640625,
+   "proximal_lumen_hu": 447.66619873046875,
    "flow": {
-    "distal": 0.737,
+    "distal": 0.74,
     "experimental": true
    }
   },
@@ -190,7 +194,7 @@
    "parent": "RCA",
    "label_conf": 1.0,
    "label_method": "chamber grooves",
-   "length_mm": 20.0,
+   "length_mm": 20.5,
    "lm_mm": 0.0,
    "worst": {
     "start_idx": 6,
@@ -198,25 +202,25 @@
     "min_idx": 6,
     "s_mm": 3.0,
     "length_mm": 1.0,
-    "d_min_mm": 1.4299284219741821,
-    "d_ref_mm": 1.51279673576355,
-    "stenosis_pct": 5.5,
+    "d_min_mm": 1.455082893371582,
+    "d_ref_mm": 1.5421455800533295,
+    "stenosis_pct": 5.6,
     "band": "1-24%",
     "cadrads": 1,
     "artery": "RCA-br1",
     "segment": "RCA-br1",
     "at_bridged_gap": false,
     "position_xyz": [
-     32.83726981393287,
-     15.227409796070845,
-     52.64840138735951
+     32.892577784607525,
+     15.178718361966768,
+     52.5756252026974
     ],
     "snapshot": "stage4/lesion_RCA-br1_0.png"
    },
    "n_lesions": 1,
    "plaque_total": {
-    "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "low_attenuation": 0.12,
+    "noncalcified": 1.88,
     "calcified": 0.0
    },
    "proximal_lumen_hu": null,
@@ -245,7 +249,7 @@
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
-   "mean_prob": 0.916,
+   "mean_prob": 0.917,
    "mean_disagreement": 0.0,
    "flags": []
   },
@@ -253,79 +257,85 @@
    "name": "LAD-prox",
    "artery": "LAD",
    "s0": 5.0,
-   "s1": 29.7,
-   "length_mm": 24.7,
-   "max_stenosis_pct": 51.2,
-   "band": "50-69%",
-   "cadrads": 3,
+   "s1": 30.5,
+   "length_mm": 25.5,
+   "max_stenosis_pct": 82.6,
+   "band": "70-99%",
+   "cadrads": 4,
    "plaque": {
-    "low_attenuation": 0.25,
-    "noncalcified": 11.38,
-    "calcified": 0.0,
-    "ca_touching_lumen": 0.0
+    "low_attenuation": 10.12,
+    "noncalcified": 13.75,
+    "calcified": 1.38,
+    "ca_touching_lumen": 1.25
    },
    "plaque_fixed": {
-    "low_attenuation": 0.25,
-    "noncalcified": 11.38,
-    "calcified": 0.0,
-    "ca_touching_lumen": 0.0
+    "low_attenuation": 10.12,
+    "noncalcified": 13.75,
+    "calcified": 1.38,
+    "ca_touching_lumen": 1.25
    },
-   "mean_prob": 0.946,
+   "mean_prob": 0.901,
    "mean_disagreement": 0.0,
-   "flags": []
+   "flags": [
+    {
+     "kind": "calcium_blooming",
+     "message": "Calcium touching the lumen (1.2 mm3): blooming may distort the narrowing",
+     "check": "Low confidence: check the CPR view"
+    }
+   ]
   },
   {
    "name": "LAD-mid",
    "artery": "LAD",
-   "s0": 29.7,
-   "s1": 54.3,
-   "length_mm": 24.7,
+   "s0": 30.5,
+   "s1": 56.0,
+   "length_mm": 25.5,
    "max_stenosis_pct": 0.0,
    "band": "0%",
    "cadrads": 0,
    "plaque": {
     "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "noncalcified": 0.5,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
     "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "noncalcified": 0.5,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
-   "mean_prob": 0.964,
+   "mean_prob": 0.962,
    "mean_disagreement": 0.0,
    "flags": []
   },
   {
    "name": "LAD-dist",
    "artery": "LAD",
-   "s0": 54.3,
-   "s1": 79.0,
-   "length_mm": 24.7,
-   "max_stenosis_pct": 80.5,
+   "s0": 56.0,
+   "s1": 81.5,
+   "length_mm": 25.5,
+   "max_stenosis_pct": 82.9,
    "band": "70-99%",
    "cadrads": 4,
    "plaque": {
     "low_attenuation": 0.0,
-    "noncalcified": 3.5,
+    "noncalcified": 3.62,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
     "low_attenuation": 0.0,
-    "noncalcified": 3.5,
+    "noncalcified": 3.62,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
-   "mean_prob": 0.926,
+   "mean_prob": 0.928,
    "mean_disagreement": 0.0,
    "flags": [
     {
      "kind": "bridged_gap",
-     "message": "Gap bridged in the tree at 56 mm",
+     "message": "Gap bridged in the tree at 58 mm",
      "check": "Low confidence: check the CPR view"
     }
    ]
@@ -341,13 +351,13 @@
    "cadrads": 0,
    "plaque": {
     "low_attenuation": 0.0,
-    "noncalcified": 1.75,
+    "noncalcified": 1.88,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
     "low_attenuation": 0.0,
-    "noncalcified": 1.75,
+    "noncalcified": 1.88,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
@@ -365,23 +375,23 @@
    "band": "0%",
    "cadrads": 0,
    "plaque": {
-    "low_attenuation": 0.12,
-    "noncalcified": 1.25,
-    "calcified": 2.12,
-    "ca_touching_lumen": 2.0
+    "low_attenuation": 0.5,
+    "noncalcified": 4.0,
+    "calcified": 9.5,
+    "ca_touching_lumen": 5.5
    },
    "plaque_fixed": {
-    "low_attenuation": 0.12,
-    "noncalcified": 1.25,
-    "calcified": 2.12,
-    "ca_touching_lumen": 2.0
+    "low_attenuation": 0.5,
+    "noncalcified": 4.0,
+    "calcified": 9.5,
+    "ca_touching_lumen": 5.5
    },
-   "mean_prob": 0.959,
+   "mean_prob": 0.958,
    "mean_disagreement": 0.0,
    "flags": [
     {
      "kind": "calcium_blooming",
-     "message": "Calcium touching the lumen (2.0 mm3): blooming may distort the narrowing",
+     "message": "Calcium touching the lumen (5.5 mm3): blooming may distort the narrowing",
      "check": "Low confidence: check the CPR view"
     }
    ]
@@ -397,13 +407,13 @@
    "cadrads": 0,
    "plaque": {
     "low_attenuation": 0.0,
-    "noncalcified": 0.62,
+    "noncalcified": 0.38,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
     "low_attenuation": 0.0,
-    "noncalcified": 0.62,
+    "noncalcified": 0.38,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
@@ -420,8 +430,18 @@
    "max_stenosis_pct": 0.0,
    "band": "0%",
    "cadrads": 0,
-   "plaque": null,
-   "plaque_fixed": null,
+   "plaque": {
+    "low_attenuation": 0.0,
+    "noncalcified": 1.5,
+    "calcified": 0.0,
+    "ca_touching_lumen": 0.0
+   },
+   "plaque_fixed": {
+    "low_attenuation": 0.0,
+    "noncalcified": 1.5,
+    "calcified": 0.0,
+    "ca_touching_lumen": 0.0
+   },
    "mean_prob": 0.953,
    "mean_disagreement": 0.0,
    "flags": []
@@ -462,17 +482,17 @@
    "cadrads": 0,
    "plaque": {
     "low_attenuation": 0.0,
-    "noncalcified": 1.38,
+    "noncalcified": 3.0,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
     "low_attenuation": 0.0,
-    "noncalcified": 1.38,
+    "noncalcified": 3.0,
     "calcified": 0.25,
     "ca_touching_lumen": 0.25
    },
-   "mean_prob": 0.934,
+   "mean_prob": 0.935,
    "mean_disagreement": 0.0,
    "flags": []
   },
@@ -482,18 +502,18 @@
    "s0": 25.3,
    "s1": 50.7,
    "length_mm": 25.3,
-   "max_stenosis_pct": 47.0,
+   "max_stenosis_pct": 46.7,
    "band": "25-49%",
    "cadrads": 2,
    "plaque": {
-    "low_attenuation": 0.62,
-    "noncalcified": 6.38,
+    "low_attenuation": 0.88,
+    "noncalcified": 7.75,
     "calcified": 0.25,
     "ca_touching_lumen": 0.25
    },
    "plaque_fixed": {
-    "low_attenuation": 0.62,
-    "noncalcified": 6.38,
+    "low_attenuation": 0.88,
+    "noncalcified": 7.75,
     "calcified": 0.25,
     "ca_touching_lumen": 0.25
    },
@@ -511,18 +531,18 @@
    "band": "0%",
    "cadrads": 0,
    "plaque": {
-    "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "low_attenuation": 0.12,
+    "noncalcified": 0.5,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
-    "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "low_attenuation": 0.12,
+    "noncalcified": 0.5,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
-   "mean_prob": 0.97,
+   "mean_prob": 0.971,
    "mean_disagreement": 0.0,
    "flags": []
   },
@@ -530,148 +550,570 @@
    "name": "RCA-br1",
    "artery": "RCA-br1",
    "s0": 0.0,
-   "s1": 20.0,
-   "length_mm": 20.0,
-   "max_stenosis_pct": 5.5,
+   "s1": 20.5,
+   "length_mm": 20.5,
+   "max_stenosis_pct": 5.6,
    "band": "1-24%",
    "cadrads": 1,
    "plaque": {
-    "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "low_attenuation": 0.12,
+    "noncalcified": 1.88,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
    "plaque_fixed": {
-    "low_attenuation": 0.0,
-    "noncalcified": 0.38,
+    "low_attenuation": 0.12,
+    "noncalcified": 1.88,
     "calcified": 0.0,
     "ca_touching_lumen": 0.0
    },
-   "mean_prob": 0.933,
+   "mean_prob": 0.932,
    "mean_disagreement": 0.0,
    "flags": []
   }
  ],
  "lesions": [
   {
-   "min_idx": 40,
-   "s_mm": 20.0,
-   "length_mm": 5.0,
-   "d_min_mm": 1.5407483577728271,
-   "d_ref_mm": 3.157720130681991,
-   "stenosis_pct": 51.2,
-   "band": "50-69%",
-   "cadrads": 3,
+   "min_idx": 38,
+   "s_mm": 19.0,
+   "length_mm": 1.5,
+   "d_min_mm": 2.185267448425293,
+   "d_ref_mm": 3.382706178403283,
+   "stenosis_pct": 35.4,
+   "band": "25-49%",
+   "cadrads": 2,
    "artery": "LAD",
    "segment": "LAD-prox",
    "at_bridged_gap": false,
    "position_xyz": [
-    55.2259443382219,
-    47.66535177679959,
-    61.19932477365319
+    55.95948044638125,
+    48.236669417334866,
+    60.64981154270873
    ],
    "snapshot": "stage4/lesion_LAD_0.png"
   },
   {
-   "min_idx": 111,
-   "s_mm": 55.5,
+   "min_idx": 46,
+   "s_mm": 23.0,
    "length_mm": 2.0,
-   "d_min_mm": 0.4182971715927124,
-   "d_ref_mm": 2.1447327762842185,
-   "stenosis_pct": 80.5,
+   "d_min_mm": 0.5750573873519897,
+   "d_ref_mm": 3.2974650104358085,
+   "stenosis_pct": 82.6,
+   "band": "70-99%",
+   "cadrads": 4,
+   "artery": "LAD",
+   "segment": "LAD-prox",
+   "at_bridged_gap": false,
+   "position_xyz": [
+    54.5138782733558,
+    48.67280946537154,
+    62.29004800812632
+   ],
+   "snapshot": "stage4/lesion_LAD_1.png"
+  },
+  {
+   "min_idx": 49,
+   "s_mm": 24.5,
+   "length_mm": 1.0,
+   "d_min_mm": 2.1325747966766357,
+   "d_ref_mm": 3.4347961396260223,
+   "stenosis_pct": 37.9,
+   "band": "25-49%",
+   "cadrads": 2,
+   "artery": "LAD",
+   "segment": "LAD-prox",
+   "at_bridged_gap": false,
+   "position_xyz": [
+    54.414404647594836,
+    47.248847551720985,
+    62.4810806046254
+   ],
+   "snapshot": "stage4/lesion_LAD_2.png"
+  },
+  {
+   "min_idx": 117,
+   "s_mm": 58.5,
+   "length_mm": 2.0,
+   "d_min_mm": 0.36549124121665955,
+   "d_ref_mm": 2.142928567528724,
+   "stenosis_pct": 82.9,
    "band": "70-99%",
    "cadrads": 4,
    "artery": "LAD",
    "segment": "LAD-dist",
    "at_bridged_gap": true,
    "position_xyz": [
-    31.275687394471475,
-    50.91220857163288,
-    85.91503796920198
+    31.15267888470611,
+    50.949150201188665,
+    85.98972377135524
    ],
-   "snapshot": "stage4/lesion_LAD_1.png"
+   "snapshot": "stage4/lesion_LAD_3.png"
   },
   {
-   "min_idx": 66,
-   "s_mm": 33.0,
-   "length_mm": 4.5,
-   "d_min_mm": 1.4075660705566406,
-   "d_ref_mm": 2.6576334715004912,
-   "stenosis_pct": 47.0,
+   "min_idx": 61,
+   "s_mm": 30.5,
+   "length_mm": 0.5,
+   "d_min_mm": 2.1479239463806152,
+   "d_ref_mm": 2.7797123906629775,
+   "stenosis_pct": 22.7,
+   "band": "1-24%",
+   "cadrads": 1,
+   "artery": "RCA",
+   "segment": "RCA-mid",
+   "at_bridged_gap": false,
+   "position_xyz": [
+    32.533925888109295,
+    13.979001469764356,
+    49.28052227398399
+   ],
+   "snapshot": "stage4/lesion_RCA_0.png"
+  },
+  {
+   "min_idx": 65,
+   "s_mm": 32.5,
+   "length_mm": 3.0,
+   "d_min_mm": 1.4480632543563843,
+   "d_ref_mm": 2.714446553644351,
+   "stenosis_pct": 46.7,
    "band": "25-49%",
    "cadrads": 2,
    "artery": "RCA",
    "segment": "RCA-mid",
    "at_bridged_gap": false,
    "position_xyz": [
-    30.169463235079014,
-    14.508775007453492,
-    48.439980097199346
+    30.7292357295003,
+    14.521049325314305,
+    48.779113577867626
    ],
-   "snapshot": "stage4/lesion_RCA_0.png"
+   "snapshot": "stage4/lesion_RCA_1.png"
   },
   {
    "min_idx": 6,
    "s_mm": 3.0,
    "length_mm": 1.0,
-   "d_min_mm": 1.4299284219741821,
-   "d_ref_mm": 1.51279673576355,
-   "stenosis_pct": 5.5,
+   "d_min_mm": 1.455082893371582,
+   "d_ref_mm": 1.5421455800533295,
+   "stenosis_pct": 5.6,
    "band": "1-24%",
    "cadrads": 1,
    "artery": "RCA-br1",
    "segment": "RCA-br1",
    "at_bridged_gap": false,
    "position_xyz": [
-    32.83726981393287,
-    15.227409796070845,
-    52.64840138735951
+    32.892577784607525,
+    15.178718361966768,
+    52.5756252026974
    ],
    "snapshot": "stage4/lesion_RCA-br1_0.png"
   }
  ],
+ "risk": {
+  "disclaimer": "Risk markers defined in published studies. They mark higher risk in groups of patients; they are not a prediction that this patient will have a heart attack.",
+  "cadrads": "4A/P3/HRP/N",
+  "cadrads_category": "4A",
+  "cadrads_source": "CAD-RADS 2.0 (Cury et al., 2022)",
+  "sis": 5,
+  "sss": 7,
+  "leiden": 10.62,
+  "dominance_assumed": "right",
+  "burden": {
+   "total_plaque_mm3": 49.1,
+   "lap_mm3": 11.4,
+   "vessel_mm3": 1361.0,
+   "plaque_segment_vessel_mm3": 555.2,
+   "lap_burden_pct": 2.05,
+   "percent_atheroma_volume": 3.61
+  },
+  "pcat": {
+   "LAD": {
+    "fai_hu": -86.8,
+    "fat_fraction": 0.561,
+    "s0": 5.0,
+    "s1": 45.0,
+    "vessel_diameter_mm": 3.42,
+    "reliable": true,
+    "kvp_note": "tube voltage unknown: assumed 120 kVp"
+   },
+   "LCX": {
+    "fai_hu": -86.9,
+    "fat_fraction": 0.676,
+    "s0": 5.0,
+    "s1": 45.0,
+    "vessel_diameter_mm": 2.83,
+    "reliable": true,
+    "kvp_note": "tube voltage unknown: assumed 120 kVp"
+   },
+   "RCA": {
+    "fai_hu": -66.9,
+    "fat_fraction": 0.539,
+    "s0": 10.0,
+    "s1": 50.0,
+    "vessel_diameter_mm": 3.03,
+    "reliable": true,
+    "kvp_note": "tube voltage unknown: assumed 120 kVp"
+   }
+  },
+  "plaques": [
+   {
+    "artery": "LAD",
+    "start_idx": 35,
+    "end_idx": 54,
+    "s0": 17.5,
+    "s1": 27.0,
+    "length_mm": 9.5,
+    "segment": "LAD-prox",
+    "segments": [
+     "LAD-prox"
+    ],
+    "centre_idx": 48,
+    "position_xyz": [
+     54.53905562844628,
+     47.68111814497635,
+     62.33454068136169
+    ],
+    "features": {
+     "low_attenuation": true,
+     "positive_remodelling": true,
+     "spotty_calcium": true,
+     "napkin_ring": "not assessed"
+    },
+    "n_features": 3,
+    "high_risk": true,
+    "composition": "mixed",
+    "stenosis_pct": 82.6,
+    "volume_mm3": {
+     "low_attenuation": 10.12,
+     "noncalcified": 13.25,
+     "calcified": 1.38
+    },
+    "lap_cluster_mm3": 3.88,
+    "calcium_extents_mm": [
+     1.72
+    ],
+    "remodelling_index": 1.633,
+    "outer_mm": 5.42,
+    "outer_ref_mm": 3.32,
+    "reference_sides": 2,
+    "detected_by": [
+     "narrowing",
+     "plaque voxels",
+     "outer-wall bulge"
+    ]
+   },
+   {
+    "artery": "LAD",
+    "start_idx": 115,
+    "end_idx": 119,
+    "s0": 57.5,
+    "s1": 59.5,
+    "length_mm": 2.0,
+    "segment": "LAD-dist",
+    "segments": [
+     "LAD-dist"
+    ],
+    "centre_idx": 117,
+    "position_xyz": [
+     31.15267888470611,
+     50.949150201188665,
+     85.98972377135524
+    ],
+    "features": {
+     "low_attenuation": false,
+     "positive_remodelling": false,
+     "spotty_calcium": false,
+     "napkin_ring": "not assessed"
+    },
+    "n_features": 0,
+    "high_risk": false,
+    "composition": "noncalcified",
+    "stenosis_pct": 82.9,
+    "volume_mm3": {
+     "low_attenuation": 0.0,
+     "noncalcified": 3.62,
+     "calcified": 0.0
+    },
+    "lap_cluster_mm3": 0.0,
+    "calcium_extents_mm": [],
+    "remodelling_index": 0.969,
+    "outer_mm": 2.16,
+    "outer_ref_mm": 2.23,
+    "reference_sides": 2,
+    "detected_by": [
+     "narrowing",
+     "plaque voxels"
+    ]
+   },
+   {
+    "artery": "LCX",
+    "start_idx": 52,
+    "end_idx": 58,
+    "s0": 26.0,
+    "s1": 29.0,
+    "length_mm": 3.0,
+    "segment": "LCX-mid",
+    "segments": [
+     "LCX-mid"
+    ],
+    "centre_idx": 53,
+    "position_xyz": [
+     49.086173958480074,
+     68.69917233136303,
+     41.33379399596587
+    ],
+    "features": {
+     "low_attenuation": false,
+     "positive_remodelling": true,
+     "spotty_calcium": false,
+     "napkin_ring": "not assessed"
+    },
+    "n_features": 1,
+    "high_risk": false,
+    "composition": "mixed",
+    "stenosis_pct": 0.0,
+    "volume_mm3": {
+     "low_attenuation": 0.5,
+     "noncalcified": 3.12,
+     "calcified": 9.5
+    },
+    "lap_cluster_mm3": 0.12,
+    "calcium_extents_mm": [
+     3.42
+    ],
+    "remodelling_index": 1.34,
+    "outer_mm": 3.38,
+    "outer_ref_mm": 2.52,
+    "reference_sides": 2,
+    "detected_by": [
+     "plaque voxels",
+     "outer-wall bulge"
+    ]
+   },
+   {
+    "artery": "RCA",
+    "start_idx": 60,
+    "end_idx": 69,
+    "s0": 30.0,
+    "s1": 34.5,
+    "length_mm": 4.5,
+    "segment": "RCA-mid",
+    "segments": [
+     "RCA-mid"
+    ],
+    "centre_idx": 65,
+    "position_xyz": [
+     30.7292357295003,
+     14.521049325314305,
+     48.779113577867626
+    ],
+    "features": {
+     "low_attenuation": false,
+     "positive_remodelling": false,
+     "spotty_calcium": true,
+     "napkin_ring": "not assessed"
+    },
+    "n_features": 1,
+    "high_risk": false,
+    "composition": "noncalcified",
+    "stenosis_pct": 46.7,
+    "volume_mm3": {
+     "low_attenuation": 0.75,
+     "noncalcified": 6.62,
+     "calcified": 0.25
+    },
+    "lap_cluster_mm3": 0.0,
+    "calcium_extents_mm": [
+     1.0
+    ],
+    "remodelling_index": 0.935,
+    "outer_mm": 2.81,
+    "outer_ref_mm": 3.01,
+    "reference_sides": 2,
+    "detected_by": [
+     "narrowing",
+     "plaque voxels"
+    ]
+   }
+  ],
+  "markers": [
+   {
+    "key": "hrp",
+    "name": "High-risk plaque",
+    "value": 1,
+    "display": "1 plaque(s) with 2+ high-risk features",
+    "status": "present",
+    "threshold": ">= 2 of: low-attenuation, remodelling, spotty calcium",
+    "source": "CAD-RADS 2.0 (Cury et al., 2022): high-risk plaque = 2 or more high-risk features in one plaque",
+    "note": null
+   },
+   {
+    "key": "lap_burden",
+    "name": "Low-attenuation plaque burden",
+    "value": 2.05,
+    "display": "2.0% of vessel volume",
+    "status": "absent",
+    "threshold": "> 4%",
+    "source": "Low-attenuation plaque burden > 4% of vessel volume (SCOT-HEART, Williams, Circulation 2020)",
+    "note": null
+   },
+   {
+    "key": "tpv",
+    "name": "Total plaque volume",
+    "value": 49.1,
+    "display": "49 mm3",
+    "status": "absent",
+    "threshold": ">= 238.5 mm3",
+    "source": "Total plaque volume >= 238.5 mm3 (SCOT-HEART, Lin, Lancet Digital Health 2022)",
+    "note": null
+   },
+   {
+    "key": "fai_rca",
+    "name": "Fat inflammation around the RCA",
+    "value": -66.9,
+    "display": "-66.9 HU",
+    "status": "present",
+    "threshold": ">= -70.1 HU",
+    "source": "Pericoronary fat attenuation, RCA 10-50 mm, >= -70.1 HU (CRISP-CT, Oikonomou, Lancet 2018)",
+    "note": "tube voltage unknown: assumed 120 kVp"
+   },
+   {
+    "key": "fai_lad",
+    "name": "Fat inflammation around the LAD",
+    "value": -86.8,
+    "display": "-86.8 HU",
+    "status": "absent",
+    "threshold": ">= -79.1 HU",
+    "source": "Pericoronary fat attenuation, proximal LAD 0-40 mm, >= -79.1 HU (CRISP-CT letter, JACC 2020)",
+    "note": "tube voltage unknown: assumed 120 kVp"
+   },
+   {
+    "key": "leiden",
+    "name": "Leiden CCTA risk score",
+    "value": 10.62,
+    "display": "10.6: intermediate (6-20)",
+    "status": "present",
+    "threshold": "> 5 (6-20), > 20 high",
+    "source": "Leiden CCTA risk score; categories 0-5 / 6-20 / >20 (van Rosendael, JACC CV Imaging 2019)",
+    "note": null
+   }
+  ],
+  "summary": "3 of 6 assessed risk markers present",
+  "segments_scct": {
+   "proximal RCA": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "mid RCA": {
+    "plaque": true,
+    "pct": 46.7,
+    "soft": 8.63,
+    "calc": 0.25
+   },
+   "distal RCA": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "R-PDA": {
+    "plaque": false,
+    "pct": 5.6,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "left main": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "proximal LAD": {
+    "plaque": true,
+    "pct": 82.6,
+    "soft": 23.869999999999997,
+    "calc": 1.38
+   },
+   "mid LAD": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "distal LAD": {
+    "plaque": true,
+    "pct": 0.0,
+    "soft": 3.62,
+    "calc": 0.0
+   },
+   "D1": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "proximal LCx": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "OM1": {
+    "plaque": false,
+    "pct": 0.0,
+    "soft": 0.0,
+    "calc": 0.0
+   },
+   "mid/distal LCx": {
+    "plaque": true,
+    "pct": 0.0,
+    "soft": 4.5,
+    "calc": 9.5
+   }
+  }
+ },
  "warnings": [],
  "timing": [
   {
    "stage": "Load and crop",
-   "seconds": 3.21
+   "seconds": 2.07
   },
   {
    "stage": "Segment arteries",
-   "seconds": 9.73
+   "seconds": 7.74
   },
   {
    "stage": "Vessel tree",
-   "seconds": 10.03
+   "seconds": 8.38
   },
   {
    "stage": "Measure narrowing",
-   "seconds": 4.69
+   "seconds": 2.98
   },
   {
-   "stage": "Plaque",
-   "seconds": 4.38
+   "stage": "Plaque and risk markers",
+   "seconds": 3.51
   },
   {
    "stage": "Present",
-   "seconds": 1.6
+   "seconds": 1.22
   }
  ],
- "total_seconds": 33.65,
+ "total_seconds": 25.9,
  "truth_lesions": [
   {
    "vessel": "LAD",
    "pct": 60.0,
-   "plaque": "noncalcified",
+   "plaque": "lowattenuation",
    "s_mm": 25.26,
-   "measured_pct": 51.2
+   "measured_pct": 35.4
   },
   {
    "vessel": "RCA",
    "pct": 75.0,
    "plaque": "mixed",
    "s_mm": 36.45,
-   "measured_pct": 47.0
+   "measured_pct": 46.7
   },
   {
    "vessel": "LCX",

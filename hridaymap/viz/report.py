@@ -39,6 +39,48 @@ def _e(x):
     return html.escape(str(x))
 
 
+STATUS = {"present": ("bad", "Present"), "absent": ("ok", "Absent"),
+          "not_assessed": ("muted", "Not assessed")}
+
+
+def _tick(v):
+    if v is None or isinstance(v, str):
+        return "<span class='muted'>n/a</span>"
+    return "<b class='bad'>yes</b>" if v else "<span class='muted'>no</span>"
+
+
+def _risk_section(risk):
+    if not risk:
+        return ""
+    rows = "".join(
+        f"<tr><td>{_e(m['name'])}</td><td>{_e(m['display'])}"
+        f"{'<div class=muted>' + _e(m['note']) + '</div>' if m.get('note') else ''}</td>"
+        f"<td>{_e(m['threshold'])}</td>"
+        f"<td class='{STATUS[m['status']][0]}'>{STATUS[m['status']][1]}</td>"
+        f"<td class='muted'>{_e(m['source'])}</td></tr>" for m in risk["markers"])
+    plaque_rows = "".join(
+        f"<tr><td><b>{_e(p['segment'])}</b> <span class='muted'>{p['s0']:.0f}-{p['s1']:.0f} mm</span></td>"
+        f"<td>{p['stenosis_pct']:.0f}%</td><td>{_tick(p['features']['low_attenuation'])}</td>"
+        f"<td>{_tick(p['features']['positive_remodelling'])}"
+        f"{' <span class=muted>(' + format(p['remodelling_index'], '.2f') + ')</span>' if p.get('remodelling_index') else ''}</td>"
+        f"<td>{_tick(p['features']['spotty_calcium'])}</td>"
+        f"<td>{'<b class=bad>High-risk plaque</b>' if p['high_risk'] else _e(p['composition'])}</td></tr>"
+        for p in risk["plaques"]) or "<tr><td colspan=6 class='muted'>No plaque found.</td></tr>"
+    b = risk["burden"]
+    return f"""<h2>Heart-attack risk markers</h2>
+<div class="card"><div style="font-size:20px;font-weight:700">CAD-RADS {_e(risk['cadrads'])}</div>
+<div class="muted">{_e(risk['summary'])}. SIS {risk['sis']}, SSS {risk['sss']}, Leiden score
+{risk['leiden']:.1f}, total plaque {b['total_plaque_mm3']:.0f} mm&sup3;, percent atheroma volume
+{b['percent_atheroma_volume']:.1f}% (coronary dominance assumed {_e(risk['dominance_assumed'])}).</div>
+<p class="flag">{_e(risk['disclaimer'])}</p></div>
+<div class="card scroll"><table><tr><th>Marker</th><th>This scan</th><th>Threshold</th><th>Status</th>
+<th>Source</th></tr>{rows}</table></div>
+<div class="card scroll"><table><tr><th>Plaque</th><th>Narrowing</th><th>Low-attenuation</th>
+<th>Positive remodelling</th><th>Spotty calcium</th><th>Result</th></tr>{plaque_rows}</table>
+<div class="muted">High-risk plaque = 2 or more features in one plaque (CAD-RADS 2.0). Napkin-ring sign is
+not assessed.</div></div>"""
+
+
 def render_report(results, out_path, image_dir):
     r = results
     cal = r["calibration"]
@@ -85,6 +127,7 @@ def render_report(results, out_path, image_dir):
                 "<th>True %</th><th>Measured %</th><th>Plaque</th></tr>" + "".join(
                     f"<tr><td>{_e(t['vessel'])}</td><td>{t['pct']:.0f}%</td><td>{t.get('measured_pct', '-')}"
                     f"</td><td>{_e(t['plaque'])}</td></tr>" for t in r["truth_lesions"]) + "</table></div>"
+    risk_html = _risk_section(r.get("risk"))
     th = cal["thresholds"]
     doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>HridayMap Report</title>
@@ -95,6 +138,7 @@ def render_report(results, out_path, image_dir):
  &middot; total {r['total_seconds']:.0f} s</div>
 <h2>Arteries</h2><div class="card scroll"><table><tr><th>Artery</th><th>Length mm</th><th>Worst</th>
 <th>Label confidence</th><th>Flow ratio (experimental)</th></tr>{''.join(arteries)}</table></div>
+{risk_html}
 <h2>Segments</h2><div class="card scroll"><table><tr><th>Segment</th><th>Length mm</th><th>Max narrowing</th>
 <th>Band</th><th>LAP mm&sup3;</th><th>Non-calc mm&sup3;</th><th>Calc mm&sup3;</th><th>Flags</th></tr>
 {''.join(rows)}</table></div>
@@ -106,7 +150,9 @@ def render_report(results, out_path, image_dir):
 Thresholds ({_e(th['mode'])}): low-attenuation &lt; {th['lap']:.0f} HU (fixed), non-calcified &lt;
 {th['nc_upper']:.0f} HU, calcified &ge; {th['ca_lower']:.0f} HU.</div></div>
 <h2>Timing</h2><div class="card"><table>{timing}</table></div>
-<p class="muted">Flow ratio is an experimental 1D estimate, not FFR. Plaque wall region is approximate
-(outward remodelling is missed). Every flagged segment should be checked on the CPR view.</p>
+<p class="muted">Flow ratio is an experimental 1D estimate, not FFR. The plaque wall region follows the
+measured outer wall where the vessel bulges outward and the reference wall elsewhere, so it is approximate
+where the outer wall cannot be measured (e.g. arteries lying on muscle). Every flagged segment should be
+checked on the CPR view.</p>
 </main></body></html>"""
     Path(out_path).write_text(doc, encoding="utf-8")
