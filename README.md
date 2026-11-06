@@ -31,10 +31,10 @@ Every stage writes to disk (`stage1/` … `stage6/`) so each can be checked on i
 ## Quick start
 
 ```bash
-python -m venv .venv && .venv\Scripts\activate          # Windows; use WSL2/Linux for GPU training
-pip install torch --index-url https://download.pytorch.org/whl/cu121   # CUDA build for the RTX 4060
+python -m venv .venv && .venv\Scripts\activate          # Windows
+pip install torch --index-url https://download.pytorch.org/whl/cpu    # training runs on Kaggle: see kaggle/README.md
 pip install -r requirements.txt
-pytest                                                   # 35 tests, ~5 min on CPU
+pytest                                                   # 49 tests, ~8 min on CPU
 ```
 
 Run the whole pipeline on a synthetic heart CT (no data needed):
@@ -80,6 +80,9 @@ orientation. The ordinary plaques are not flagged, inflamed vs healthy RCA fat r
 and healthy hearts come out CAD-RADS 0 with no markers present (`tests/test_risk.py`).
 
 ## Working with the real data (weeks 1-3)
+
+Training uses a free Kaggle GPU: follow [kaggle/README.md](kaggle/README.md). The commands below
+are what its notebook runs, and they also work on any machine with a CUDA GPU.
 
 ```bash
 # week 1: one command preprocesses a dataset (needs TotalSegmentator; chambers need its free licence)
@@ -128,13 +131,15 @@ matters: a plain intensity threshold underestimates narrowings. Artery labels st
 random heart rotations (tests), and the deliberately poorly-filled LAD stretch is bridged and flagged.
 
 Run time on CPU: about 17 s with the oracle and 34 s with the baseline (8 s / 10 s of that is
-segmentation and tree). Measuring on the RTX 4060 with a real U-Net is week 7-8 work.
+segmentation and tree). Timing a real U-Net per stage is week 7-8 work, on a Kaggle T4 GPU. On the
+laptop CPU the U-Net alone is estimated at 7-8 minutes per scan (0.25 s per 96³ window, 448 windows,
+4 flips), so the under-5-minute target applies to the GPU figure.
 
 ## Project status
 
 | Week | Status here |
 |---|---|
-| 0 Setup | Repo layout as in Appendix C, environment, tests. **To do:** request ImageCAS / ASOCA / TotalSegmentator licence; CUDA PyTorch (Windows reported no `nvidia-smi`, so check the NVIDIA driver, or use WSL2 as the plan suggests). |
+| 0 Setup | Repo layout as in Appendix C, environment, tests. **To do:** request ImageCAS / ASOCA / TotalSegmentator licence; run the `smoke` mode of the Kaggle notebook. The laptop has no NVIDIA GPU, so training runs on Kaggle. |
 | 1 Data pipeline | Loaders (ImageCAS, ASOCA, DICOM/NIfTI/NRRD), resampling, TotalSegmentator wrapper, crop, data report. Untested on real scans. |
 | 2-3 Segmentation | MONAI U-Net / residual U-Net, Dice+CE, soft clDice, AMP, pos/neg patch sampling, sliding window, flip TTA + disagreement map, Dice/HD95/clDice/fragments. Smoke-trained on synthetic data only: **no trained weights yet**. |
 | 4 Vessel tree | Done and tested (rotation-robust labels, long-axis fallback, label confidence, gap bridging). ASOCA centreline comparison pending data. |
@@ -167,7 +172,7 @@ segmentation and tree). Measuring on the RTX 4060 with a real U-Net is week 7-8 
 
 ```
 hridaymap/
-  data/      loaders, preprocessing, TotalSegmentator masks, data report
+  data/      loaders, preprocessing, TotalSegmentator masks, packed cases, data report
   seg/       model, losses (clDice), train, infer (flip TTA), metrics, intensity baseline
   tree/      skeleton graph, gap bridging, B-splines, anatomy labels
   measure/   frames, sampling, stenosis, cpr, plaque, calibration, flags, risk (heart-attack
@@ -176,6 +181,7 @@ hridaymap/
   viz/       glTF meshes, HTML report
   web/       FastAPI app + three.js workstation
   pipeline.py  the six stages
-tests/       35 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, web)
+kaggle/      notebook and instructions for training on a free cloud GPU
+tests/       49 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, training, web)
 results/     phantom table and demo outputs
 ```

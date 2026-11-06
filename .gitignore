@@ -1,11 +1,12 @@
 # data and model outputs: never commit scans (dataset licences forbid re-sharing)
-data/
-runs/
+/data/
+/runs/
 *.nii
 *.nii.gz
 *.nrrd
 *.mha
 *.pt
+*.zip
 results/**/stage1/
 results/**/stage2/
 results/**/stage5/*.nii.gz
