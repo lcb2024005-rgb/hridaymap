@@ -50,6 +50,11 @@ limit how many files an output can hold. After each session open the **Output** 
 **New Dataset**, naming them `hridaymap-processed-1`, `-2` and so on, then attach that dataset for the next
 session. If a session stops early, the next one carries on where it stopped.
 
+To save clicks, run one notebook per part instead: set `PART = "1-200"`, `"201-400"` and so on, one copy of
+the notebook each, and run them side by side. Each part takes about 6 GPU hours (one session), so all five
+use about 28 of the weekly 30. Their outputs can be attached to the training notebook directly with
+**Add Input > Your Work**, without making datasets first.
+
 **Step 5.** Use one notebook for each model: **File > Copy** it, and name the copies `hridaymap-unet` and
 `hridaymap-resunet`, so one model's output never replaces the other's. Set `FIRST_SESSION = False` from the
 second session of each. Each session saves `runs/<RUN>/last.pt`, and the next one picks up from it.
