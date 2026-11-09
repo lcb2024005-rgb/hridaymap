@@ -38,6 +38,14 @@ def load_checkpoint(path, device=None):
     return model
 
 
+def checkpoint_info(path):
+    """What the checkpoint says about itself: validation Dice and epoch (best.pt from train.py)."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    dice = ckpt.get("val_dice")
+    return {"kind": "unet", "file": Path(path).name, "arch": ckpt.get("arch"), "epoch": ckpt.get("epoch"),
+            "val_dice": None if dice is None else round(float(dice), 4)}
+
+
 def normalise(ct, cfg=DEFAULT):
     return np.clip((ct - cfg.hu_min) / (cfg.hu_max - cfg.hu_min), 0, 1).astype(np.float32)
 

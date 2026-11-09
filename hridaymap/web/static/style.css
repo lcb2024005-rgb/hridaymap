@@ -92,6 +92,12 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 .markers .absent .dot { background: var(--ok); }
 .markers .val { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 .markers .src { display: block; color: var(--muted); font-size: 11px; }
+.reliability { border-radius: 6px; padding: 8px 10px; font-size: 13px; margin-bottom: 12px;
+  border: 1px solid var(--line); }
+.reliability b { display: block; margin-bottom: 4px; }
+.reliability.limited { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.reliability.unreliable { color: var(--bad); border-color: var(--bad); }
+.reliability.usable { color: var(--ok); }
 .disclaimer { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .feat-yes { color: var(--bad); font-weight: 600; }
 

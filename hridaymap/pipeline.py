@@ -19,11 +19,14 @@ from .data.masks import has_chambers
 from .measure.calibration import (aortic_blood_pool, contrast_checks, proximal_lumen_hu,
                                   thresholds)
 from .measure.cpr import cpr_from_planes, save_cpr_png
-from .measure.flags import segment_flags
+from .measure.flags import CHECK, segment_flags
+from .measure.plausibility import (MAINS, descendants, lumen_checks, model_checks, tree_checks,
+                                   verdict)
 from .measure.flow_1d import pressure_ratio
 from .measure.plaque import analyse_plaque, per_artery_totals
 from .measure.risk import find_plaques, outer_profile, pericoronary_fat
 from .measure.risk import summarise as summarise_risk
+from .measure.risk import withhold
 from .measure.sampling import sample_planes
 from .measure.stenosis import analyse_profile, cadrads, soft_profile, worst_lesion
 from .seg.baseline import intensity_probability, keep_aorta_connected
@@ -108,14 +111,19 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
         if checkpoint == "oracle":
             prob, dis = case["oracle_prob"], np.zeros_like(case["oracle_prob"])
             segmenter = "oracle (blurred synthetic truth, for testing measurement)"
+            model_info = None
         elif checkpoint:
-            from .seg.infer import load_checkpoint, predict_probability
+            from .seg.infer import checkpoint_info, load_checkpoint, predict_probability
             prob, dis = predict_probability(load_checkpoint(checkpoint), ct, cfg)
-            segmenter = f"3D U-Net ({Path(checkpoint).name}, flip TTA)"
+            model_info = checkpoint_info(checkpoint)
+            dice = model_info["val_dice"]
+            segmenter = f"3D U-Net ({Path(checkpoint).name}, flip TTA, validation Dice " \
+                        f"{'unknown' if dice is None else format(dice, '.2f')})"
         else:
             prob = intensity_probability(ct, sp, masks, blood["mean"], cfg)
             dis = np.zeros_like(prob)
             segmenter = "intensity baseline (no trained weights)"
+            model_info = {"kind": "baseline"}
         prob, keep = keep_aorta_connected(prob, sp, masks["aorta"], cfg)
         if save_volumes:
             save_volume(out / "stage2/prob.nii.gz", prob, sp)
@@ -136,12 +144,15 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     # ---------------- 4. narrowing + CPR ----------------
     arts, lesions, segments = [], [], []
     junctions = _junctions(tree["arteries"])
+    by_name = {}
     with stage(3) as st:
         for a in tree["arteries"]:
             meas = soft_profile(prob, sp, a["points"], a["tangents"], cfg)
-            # a side branch's first mm still cut through its parent: start measuring after
-            start = 3.0 if a["kind"] == "side" else 0.0
-            an = analyse_profile(a["s"], meas["diam"], cfg, start_mm=start or None)
+            # a side branch's first mm still cut through its parent: start measuring once the
+            # branch is clear of the parent's lumen (at least 3 mm)
+            start = _branch_start(a, by_name) if a["kind"] == "side" else 0.0
+            an = analyse_profile(a["s"], meas["diam"], cfg, start_mm=start or None,
+                                 junctions=junctions.get(a["name"], ()))
             planes_ct = sample_planes(ct, sp, a["points"], meas["r"], meas["s"],
                                       cfg.plane_half_mm, cfg.plane_step_mm, cval=-1000.0)
             outer = outer_profile(planes_ct, meas["diam"], an["ref"], a["s"], cfg, start,
@@ -181,7 +192,8 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             arts.append({**a, "diam": meas["diam"], "ref": an["ref"], "pct_point": an["pct_point"],
                          "lesions": a_les, "segment_arr": seg_arr, "segments": segs,
                          "c_prob": c_prob, "c_dis": c_dis, "cpr_meta": cpr_meta, "flow": flow,
-                         "outer": outer})
+                         "outer": outer, "start_mm": start})
+            by_name[a["name"]] = arts[-1]
             lesions += a_les
         st["message"] = (f"{len(lesions)} narrowing(s); worst "
                          f"{max([l['stenosis_pct'] for l in lesions], default=0):.0f}%")
@@ -190,9 +202,15 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     with stage(4) as st:
         thr = thresholds(blood["mean"], cfg)
         thr_fixed = thresholds(blood["mean"], cfg, mode="fixed")
-        proximal = {a["name"]: proximal_lumen_hu(ct, sp, a["points"], a["s"])
+        # LAD and LCX share the left main: sample each just past the bifurcation
+        proximal = {a["name"]: proximal_lumen_hu(ct, sp, a["points"], a["s"], a["lm_mm"] + 3.0,
+                                                 a["lm_mm"] + 15.0)
                     for a in arts if a["kind"] == "main"}
         scan_flags, art_flags = contrast_checks(blood, proximal, cfg)
+        lumen = lumen_checks(blood["mean"], proximal)
+        for c in lumen:      # a main that is not lumen takes its branches with it
+            for name in descendants(arts, c["arteries"]):
+                art_flags[name] = {"kind": "not_lumen", "message": c["message"]}
         plaque_in = [{"name": a["name"], "points": a["points"], "tangents": a["tangents"],
                       "d_ref": a["ref"], "segment": a["segment_arr"].astype(str),
                       "r_wall": a["outer"]["r_wall"], "own": _owned_points(a)} for a in arts]
@@ -221,7 +239,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             d_vessel = np.maximum(d_vessel, a["diam"])
             own = _owned_points(a)
             if a["kind"] == "side":
-                own &= a["s"] >= 3.0
+                own &= a["s"] >= a["start_mm"]
             per_point = np.pi / 4 * d_vessel ** 2 * cfg.step_mm
             for name in np.unique(a["segment_arr"][own].astype(str)):
                 sel = own & (a["segment_arr"].astype(str) == name)
@@ -244,19 +262,44 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                     continue
                 sel = (a["s"] >= s0) & (a["s"] <= s1)
                 les_here = [l for l in a["lesions"] if l["segment"] == name]
-                pct = max([l["stenosis_pct"] for l in les_here], default=0.0)
+                # a narrowing with a reference on one side only is shown, not graded
+                pct = max([l["stenosis_pct"] for l in les_here if l["graded"]], default=0.0)
+                ungraded = max([l["stenosis_pct"] for l in les_here if not l["graded"]], default=None)
                 band, cat = cadrads(pct / 100)
                 row = {"name": name, "artery": a["name"], "s0": round(s0, 1), "s1": round(s1, 1),
                        "length_mm": round(s1 - s0, 1), "max_stenosis_pct": pct, "band": band,
+                       "ungraded_max_pct": ungraded,
                        "cadrads": cat, "plaque": plaque["segments"].get(name),
                        "plaque_fixed": plaque_fixed["segments"].get(name),
                        "mean_prob": round(float(a["c_prob"][sel].mean()), 3) if sel.any() else 0.0,
                        "mean_disagreement": round(float(a["c_dis"][sel].mean()), 3) if sel.any() else 0.0}
                 row["flags"] = segment_flags(row, a, row["plaque"], scan_flags, art_flags, cfg)
+                if ungraded is not None and ungraded >= 25:
+                    row["flags"].append({"kind": "one_sided_reference", "check": CHECK,
+                                         "message": f"{ungraded:.0f}% narrowing with a healthy reference on one "
+                                                    "side only (vessel end or branch origin): not graded"})
                 seg_rows.append(row)
-        nondiagnostic = sorted({l["segment"] for l in lesions if l["at_bridged_gap"]})
+
+        # is the whole result believable? (impossible trees, arteries outside contrast,
+        # a model below target) - decides whether CAD-RADS and the markers are shown
+        checks = tree_checks(arts, len(tree["bridges"]), float(keep.sum() * np.prod(sp))) + lumen \
+            + model_checks(model_info)
+        lost = descendants(arts, {n for c in checks if c["level"] == "artery" for n in c["arteries"]})
+        nondiagnostic = sorted({l["segment"] for l in lesions if l["at_bridged_gap"]}
+                               | {r["name"] for r in seg_rows if r["artery"] in lost}
+                               | {r["name"] for r in seg_rows if (r["ungraded_max_pct"] or 0) >= 50}
+                               | {c["arteries"][0] for c in checks if c["code"] == "missing_main"})
+        analysed = sum(r["length_mm"] for r in seg_rows)
+        reliability = verdict(checks, sum(r["length_mm"] for r in seg_rows if r["name"] in nondiagnostic),
+                              analysed)
+        for r in seg_rows:
+            r["nondiagnostic"] = r["name"] in nondiagnostic
         risk = summarise_risk(seg_rows, plaques, plaque["segments"], vessel_by_segment, pcat,
                               nondiagnostic)
+        if not reliability["reportable"]:
+            risk = withhold(risk, reliability["reasons"])
+            for p in plaques:
+                p["scored"], p["unscored_reason"] = False, "result unreliable"
         (out / "stage5/risk.json").write_text(json.dumps(risk, indent=1, default=_json_default))
 
         # 3D meshes for the workstation: coloured by narrowing, and by plaque risk
@@ -282,7 +325,8 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                              "plaque_total": totals.get(a["name"]),
                              "proximal_lumen_hu": proximal.get(a["name"]),
                              "flow": None if a["flow"] is None else
-                             {"distal": a["flow"]["distal"], "experimental": True}})
+                             {"distal": a["flow"]["distal"], "experimental": True,
+                              "note": a["flow"].get("note")}})
 
         viewer = {"disclaimer": DISCLAIMER, "arteries": [{
             "name": a["name"], "kind": a["kind"], "parent": a["parent"],
@@ -291,32 +335,40 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             "ref": np.round(a["ref"], 3).tolist(), "pct": np.round(a["pct_point"] * 100, 1).tolist(),
             "segments": [{"name": n, "s0": s0, "s1": s1} for n, s0, s1 in a["segments"]],
             "lesions": [{k: l[k] for k in ("min_idx", "s_mm", "stenosis_pct", "band", "segment",
-                                           "position_xyz", "d_min_mm", "d_ref_mm", "at_bridged_gap")}
+                                           "position_xyz", "d_min_mm", "d_ref_mm", "at_bridged_gap",
+                                           "graded", "reference_sides")}
                         for l in a["lesions"]],
             "cpr": {"file": f"stage4/cpr_{a['name']}.png", **a["cpr_meta"], "row_mm": cfg.step_mm},
             "n_xsec": int(len(a["s"])), "xsec_mm": cfg.plane_half_mm * 2,
             "flags": sorted({f["kind"] for r in seg_rows if r["artery"] == a["name"] for f in r["flags"]}),
             "plaques": [{k: p[k] for k in ("start_idx", "end_idx", "centre_idx", "high_risk",
                                            "n_features", "features", "composition", "segment")}
-                        | {"remodelling_index": p.get("remodelling_index")} for p in a["plaques"]],
+                        | {"remodelling_index": p.get("remodelling_index"), "scored": p.get("scored", True),
+                           "unscored_reason": p.get("unscored_reason")} for p in a["plaques"]],
         } for a in arts], "meshes": {"arteries": "stage6/arteries.glb", "aorta": "stage6/aorta.glb",
                                     "heart": "stage6/heart.glb",
                                     "arteries_risk": "stage6/arteries_risk.glb"},
             "risk": {"disclaimer": risk["disclaimer"], "cadrads": risk["cadrads"],
                      "summary": risk["summary"], "markers": risk["markers"],
-                     "sleeves": _pcat_sleeves(arts, pcat)}}
+                     "sleeves": _pcat_sleeves(arts, pcat) if risk["reportable"] else []},
+            "reliability": reliability}
         (out / "stage6/viewer.json").write_text(json.dumps(viewer, default=_json_default))
         st["message"] = f"3D map, straightened views and report ready; CAD-RADS {risk['cadrads']}"
 
     results = {
         "disclaimer": DISCLAIMER,
         "case": {"id": case_id or Path(str(input_path or "synthetic")).name, "segmenter": segmenter,
-                 "spacing": list(sp), "shape": list(ct.shape), "chambers": has_chambers(masks)},
+                 "model": model_info, "spacing": list(sp), "shape": list(ct.shape),
+                 "chambers": has_chambers(masks)},
+        "reliability": reliability,
         "calibration": {"aorta": blood, "thresholds": thr, "fixed_thresholds": thr_fixed,
                         "proximal_lumen_hu": proximal},
         "scan_flags": scan_flags, "arteries": art_rows, "segments": seg_rows,
         "lesions": [{k: v for k, v in l.items() if k not in ("start_idx", "end_idx")} for l in lesions],
-        "risk": risk, "warnings": tree["warnings"], "timing": timing,
+        "risk": risk, "warnings": tree["warnings"],
+        "bridges": {"count": len(tree["bridges"]),
+                    "total_gap_mm": round(float(sum(b.get("gap_mm", 0) for b in tree["bridges"])), 1)},
+        "timing": timing,
         "total_seconds": round(time.time() - t_start, 2),
     }
     if case.get("truth"):
@@ -327,10 +379,22 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     return results
 
 
+def _branch_start(a, by_name):
+    """Where a side branch is clear of its parent: the parent's radius plus 1.5 mm, at least 3."""
+    parent = by_name.get(a["parent"] if a["parent"] != "LM" else "LAD")
+    if parent is None:
+        return 3.0
+    i = int(np.argmin(np.linalg.norm(parent["points"] - a["points"][0], axis=1)))
+    return float(max(3.0, parent["ref"][i] / 2 + 1.5))
+
+
 def _junctions(arteries):
     """Arc positions (mm) on each artery where a branch leaves it: outer-wall bulges there
-    are the branch, not remodelling."""
+    are the branch, not remodelling. A side branch's own origin counts too."""
     out = {a["name"]: [a["lm_mm"]] if a["lm_mm"] > 0 else [] for a in arteries}
+    for a in arteries:
+        if a["kind"] == "side":
+            out[a["name"]].append(0.0)
     by_name = {a["name"]: a for a in arteries}
     for a in arteries:
         parent = by_name.get(a["parent"]) if a["parent"] != "LM" else by_name.get("LAD")
@@ -351,8 +415,9 @@ def _risk_class(a):
     """Per centreline point: 0 no plaque, 1 plaque, 2 high-risk plaque."""
     cls = np.zeros(len(a["s"]))
     for p in a["plaques"]:
+        high = p["high_risk"] and p.get("scored", True)    # an unscored plaque is not shown as high-risk
         cls[p["start_idx"]:p["end_idx"] + 1] = np.maximum(cls[p["start_idx"]:p["end_idx"] + 1],
-                                                          2 if p["high_risk"] else 1)
+                                                          2 if high else 1)
     return cls
 
 

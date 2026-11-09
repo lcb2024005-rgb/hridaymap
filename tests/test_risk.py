@@ -28,7 +28,9 @@ def test_high_risk_plaque_found_and_only_there(tmp_path, rotation):
     assert [p for p in risk["plaques"] if p["high_risk"]] == lad
     lcx = [p for p in risk["plaques"] if p["artery"] == "LCX"]
     assert lcx and not lcx[0]["features"]["spotty_calcium"]        # 3.2 mm: not spotty
-    assert "HRP" in risk["cadrads"]
+    # HRP is experimental: computed and shown, but not in the CAD-RADS line
+    assert "HRP" not in risk["cadrads"]
+    assert {m["key"]: m["status"] for m in risk["markers"]}["hrp"] == "experimental"
 
 
 def test_healthy_heart_has_no_high_risk_plaque(tmp_path):
@@ -67,7 +69,8 @@ def test_cadrads_categories_and_4b_rule():
     assert cadrads2(_rows(LAD_prox=72, LCX_mid=71), [], 2)[1] == "4A"     # only 2 vessels
     assert cadrads2(_rows(RCA_mid=100), [], 1)[1] == "5"
     hrp = [{"high_risk": True}]
-    assert cadrads2(_rows(LAD_prox=30), hrp, 5)[0] == "2/P3/HRP"
+    assert cadrads2(_rows(LAD_prox=30), hrp, 5, include_hrp=True)[0] == "2/P3/HRP"
+    assert cadrads2(_rows(LAD_prox=30), hrp, 5)[0] == "2/P3"          # HRP not validated yet
     assert cadrads2(_rows(LAD_prox=30), [], 8)[0] == "2/P4"
     # a non-diagnostic segment with only mild disease elsewhere -> N
     assert cadrads2(_rows(LAD_prox=30, RCA_mid=80), [], 2, ["RCA-mid"])[0] == "N"

@@ -57,6 +57,10 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     radial = np.linalg.norm(rel - (rel * tans[k]).sum(1)[:, None] * tans[k], axis=1)
     inside_slab = axial <= 0.75 * cfg.step_mm         # beyond the artery ends: not ours
     hu = ct[tuple(vox.T)]
+    # soft tissue is classed on a 3x3x3 median: at real noise (40-60 HU) single fat voxels
+    # at -70 HU fall in the low-attenuation band about 1 time in 5. Calcium stays voxel-wise
+    # (spotty calcium is small).
+    hu_s = _median3_at(ct, vox)
     touching = dist_lumen[tuple(vox.T)] <= sp.max() * 1.01
 
     ca_lower = np.array([thr_by_artery[o]["ca_lower"] for o in owner])[k]
@@ -68,8 +72,9 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
     wall = inside_slab & (radial <= r_wall[k])
     ca_zone = inside_slab & (radial <= np.maximum(r_ref[k], r_wall[k]) + cfg.calcium_reach_mm)
     is_ca = ca_zone & (hu >= ca_lower)
-    is_nc = wall & ~is_ca & (hu >= lap_cut) & (hu < nc_upper)
-    is_lap = wall & ~is_ca & (hu >= floor) & (hu < lap_cut)
+    soft = wall & ~is_ca & (hu_s >= floor) & (hu_s < nc_upper)
+    is_lap = soft & (hu_s < lap_cut)
+    is_nc = soft & ~is_lap
 
     for t_id, (name, sel) in enumerate(zip(TYPES, (is_lap, is_nc, is_ca)), start=1):
         labels[tuple(vox[sel].T)] = t_id
@@ -89,6 +94,17 @@ def analyse_plaque(ct, lumen, spacing, arteries, thr_by_artery, masks, cfg=DEFAU
               "touching_lumen": touching[any_plaque],
               "wall_margin": (r_wall[k] - radial)[any_plaque]}   # mm inside the outer wall
     return {"segments": out_segments, "labels": labels, "voxels": voxels}
+
+
+def _median3_at(ct, vox, chunk=200_000):
+    """3x3x3 median of ct at the given voxels only (edges clipped)."""
+    offs = np.stack(np.meshgrid(*[np.arange(-1, 2)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    hi = np.array(ct.shape) - 1
+    out = np.empty(len(vox), np.float32)
+    for i in range(0, len(vox), chunk):
+        nb = np.clip(vox[i:i + chunk, None, :] + offs[None], 0, hi)
+        out[i:i + chunk] = np.median(ct[nb[..., 0], nb[..., 1], nb[..., 2]], axis=1)
+    return out
 
 
 def per_artery_totals(segment_volumes, segment_to_artery):

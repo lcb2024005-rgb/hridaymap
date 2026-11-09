@@ -166,9 +166,9 @@ async function loadMeshes(viewer) {
     state.layers[layer].push(s);
   };
   for (const a of viewer.arteries) {
-    for (const les of a.lesions) if (les.stenosis_pct >= 25)
+    for (const les of a.lesions) if (les.stenosis_pct >= 25 && les.graded !== false)
       hotspot(les.position_xyz, les.stenosis_pct >= 50 ? 0xff3b3b : 0xffa94d, a.name, les.min_idx, "narrowing");
-    for (const p of a.plaques || []) if (p.high_risk)
+    for (const p of a.plaques || []) if (p.high_risk && p.scored !== false)
       hotspot(a.points_xyz[p.centre_idx], 0xc77dff, a.name, p.centre_idx, "risk");
   }
   // pericoronary fat region: a see-through sleeve, red where the fat looks inflamed
@@ -242,7 +242,8 @@ async function loadJob(jobId) {
   $("empty").hidden = true;
   await loadMeshes(state.viewer);
   renderSummary();
-  const worst = [...state.results.lesions].sort((a, b) => b.stenosis_pct - a.stenosis_pct)[0];
+  const worst = state.results.lesions.filter((l) => l.graded !== false)
+    .sort((a, b) => b.stenosis_pct - a.stenosis_pct)[0];
   if (worst) select(worst.artery, worst.min_idx);
   else if (state.viewer.arteries.length) select(state.viewer.arteries[0].name, 0);
 }
@@ -274,12 +275,31 @@ function renderSummary() {
 
 function renderRisk(risk) {
   if (!risk) { $("risk").hidden = true; return; }
+  const rel = state.results.reliability;
+  const box = $("reliability");
+  if (rel) {
+    const text = { usable: "Result usable", limited: "Result limited: check before relying on it",
+                   unreliable: "Result NOT reliable: CAD-RADS and risk markers withheld" }[rel.verdict];
+    box.className = `reliability ${rel.verdict}`;
+    box.replaceChildren();
+    const b = document.createElement("b");
+    b.textContent = text;
+    box.appendChild(b);
+    for (const r of [...rel.reasons, ...(state.results.warnings || [])]) {
+      const d = document.createElement("div");
+      d.textContent = r;
+      box.appendChild(d);
+    }
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
   $("cadrads").textContent = risk.cadrads;
   $("risk-summary").textContent = risk.summary;
   $("risk-disclaimer").textContent = risk.disclaimer;
   const ul = $("markers");
   ul.replaceChildren();
-  const label = { present: "present", absent: "absent", not_assessed: "not assessed" };
+  const label = { present: "present", absent: "absent", not_assessed: "not assessed", experimental: "experimental" };
   for (const m of risk.markers) {
     const li = document.createElement("li");
     li.className = m.status;
@@ -324,7 +344,9 @@ function select(arteryName, index) {
     ["Reference", `${a.ref[index].toFixed(2)} mm`],
     ["Narrowing", `${a.pct[index].toFixed(0)}%`],
   ];
-  if (les) rows.push(["Lesion", `${les.stenosis_pct.toFixed(0)}% (${les.band})`]);
+  if (seg && seg.nondiagnostic) rows.push(["Segment status", "non-diagnostic: not graded"]);
+  if (les) rows.push(["Lesion", `${les.stenosis_pct.toFixed(0)}% (${les.band})` +
+    (les.graded === false ? ", reference on one side only: not graded" : "")]);
   if (seg && seg.plaque) rows.push(["Plaque", `${(seg.plaque.noncalcified + seg.plaque.low_attenuation).toFixed(1)} soft / ${seg.plaque.calcified.toFixed(1)} calc mm³`]);
   const pl = (a.plaques || []).find((p) => index >= p.start_idx - 1 && index <= p.end_idx + 1);
   if (pl) {
@@ -333,7 +355,8 @@ function select(arteryName, index) {
       f.positive_remodelling && `positive remodelling (index ${pl.remodelling_index.toFixed(2)})`,
       f.spotty_calcium && "spotty calcium"].filter(Boolean);
     rows.push(["High-risk features", yes.length ? yes.join(", ") : "none"]);
-    rows.push(["Plaque type", pl.high_risk ? "high-risk plaque (CAD-RADS HRP)" : pl.composition]);
+    rows.push(["Plaque type", pl.scored === false ? `not scored (${pl.unscored_reason || "non-diagnostic"})`
+      : pl.high_risk ? "high-risk features (experimental, not validated)" : pl.composition]);
   }
   const dl = $("sel-info");
   dl.replaceChildren();

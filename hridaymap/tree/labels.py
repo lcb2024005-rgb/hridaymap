@@ -222,7 +222,9 @@ def _side_branches(t, mains, cfg):
         prefix = SIDE_PREFIX.get(root_parent, parent + "-b")
         counters[prefix] = counters.get(prefix, 0) + 1
         name = f"{prefix}{counters[prefix]}"
-        parent_conf = next((a["label_conf"] for a in mains + out if a["name"] == parent), 0.5)
+        confs = {a["name"]: a["label_conf"] for a in mains + out}
+        # a Ramus hangs off the left main: as sure as the less certain of LAD and LCX
+        parent_conf = confs.get(parent, min(confs.get("LAD", 0.5), confs.get("LCX", 0.5)))
         out.append({"name": name, "kind": "side", "side": mains[0]["side"], "parent": parent,
                     "nodes": div, "lm_nodes": 0, "label_conf": round(parent_conf, 3)})
         for j, n in enumerate(div[1:], 1):

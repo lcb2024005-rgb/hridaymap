@@ -34,7 +34,7 @@ Every stage writes to disk (`stage1/` … `stage6/`) so each can be checked on i
 python -m venv .venv && .venv\Scripts\activate          # Windows
 pip install torch --index-url https://download.pytorch.org/whl/cpu    # training runs on Kaggle: see kaggle/README.md
 pip install -r requirements.txt
-pytest                                                   # 49 tests, ~8 min on CPU
+pytest                                                   # 59 tests, ~10 min on CPU
 ```
 
 Run the whole pipeline on a synthetic heart CT (no data needed):
@@ -63,11 +63,11 @@ per-patient prediction.
 
 | Marker | Rule used here | Source |
 |---|---|---|
-| High-risk plaque (HRP) | 2 or more features in one plaque: low-attenuation core (<30 HU), positive remodelling (outer diameter > 1.1 x mean of proximal/distal reference), spotty calcium (< 3 mm). Napkin-ring not assessed. | CAD-RADS 2.0 (Cury 2022); Motoyama JACC 2009; Williams JACC 2019 |
+| High-risk plaque (HRP), **experimental** | 2 or more features in one plaque: low-attenuation core (<30 HU), positive remodelling (outer diameter > 1.1 x mean of proximal/distal reference), spotty calcium (< 3 mm). Napkin-ring not assessed. | CAD-RADS 2.0 (Cury 2022); Motoyama JACC 2009; Williams JACC 2019 |
 | Low-attenuation plaque burden | > 4% of the vessel volume of plaque-containing segments | SCOT-HEART, Williams Circulation 2020 |
 | Total plaque volume | >= 238.5 mm³ | SCOT-HEART, Lin Lancet Digit Health 2022 |
 | Pericoronary fat attenuation | mean HU of fat (-190 to -30 HU) from the outer wall out to one vessel diameter; RCA 10-50 mm >= -70.1 HU, LAD 0-40 mm >= -79.1 HU; 100 kVp values / 1.11485 | CRISP-CT, Oikonomou Lancet 2018 |
-| CAD-RADS 2.0 | stenosis category incl. 4A/4B (left main >= 50% or 3-vessel >= 70%), P1-P4 from the segment involvement score, HRP and N modifiers | Cury 2022 |
+| CAD-RADS 2.0 | stenosis category incl. 4A/4B (left main >= 50% or 3-vessel >= 70%), P1-P4 from the segment involvement score, N modifier (HRP left out until validated) | Cury 2022 |
 | SIS, SSS, Leiden score | per SCCT segment; Leiden weights 1.1/1.2/1.3 (composition) x Leaman location x 1.4/1.0 (stenosis), right dominance assumed | Min 2014; van Rosendael JACC CV Imaging 2019 |
 
 The workstation's **Plaque risk** view colours the tree (grey: no plaque, amber: plaque, purple:
@@ -148,8 +148,23 @@ laptop CPU the U-Net alone is estimated at 7-8 minutes per scan (0.25 s per 96³
 | 7 Workstation | Done: upload / demo → background job → live WebSocket progress → linked 3D + CPR + cross-section → report. |
 | 8 Speed, write-up | Per-stage timing is recorded; the experimental 1D flow estimate is included and labelled. ONNX/TensorRT only if profiling shows the U-Net is the bottleneck. |
 
+## Reliability verdict
+
+Every result gets a verdict: **usable**, **limited** or **unreliable**. It comes from checks for
+impossible anatomy (a main artery longer than 250 mm or wandering back on itself, many bridged gaps),
+arteries that start outside the contrast, a segmentation model below the 0.75 validation Dice target,
+and how much of the tree is non-diagnostic. An unreliable result keeps its numbers for checking but
+withholds CAD-RADS and the risk markers. On real ImageCAS scans, 12 of 12 expert-label runs came out
+usable and 3 of 3 runs of a weak trial model (Dice 0.35) came out unreliable.
+
 ## Known limitations
 
+- **High-risk plaque and plaque volumes are not validated on real scans.** With expert artery labels on
+  12 ImageCAS scans, positive remodelling still fires on about 98% of plaques, and 10 of 12 scans show a
+  high-risk plaque. No public dataset here has plaque labels to check against (ImageCAS has none, ASOCA
+  has calcium scores only). High-risk plaque is therefore shown as experimental and left out of the
+  CAD-RADS line; plaque volume, LAP burden and the Leiden score depend on the same plaque detection and
+  are equally unvalidated.
 - Narrowing precision is limited by the scanner's own blur (~0.5 mm), not by this method.
 - Plaque wall region = where healthy lumen should be; outward (positively remodelled) plaque is missed.
 - Fixed vs calibrated calcium threshold is a genuine trade-off. Calibration stops bright lumen-edge
@@ -182,6 +197,6 @@ hridaymap/
   web/       FastAPI app + three.js workstation
   pipeline.py  the six stages
 kaggle/      notebook and instructions for training on a free cloud GPU
-tests/       49 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, training, web)
+tests/       59 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, training, web)
 results/     phantom table and demo outputs
 ```
