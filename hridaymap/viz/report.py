@@ -40,13 +40,19 @@ def _e(x):
 
 
 STATUS = {"present": ("bad", "Present"), "absent": ("ok", "Absent"),
-          "not_assessed": ("muted", "Not assessed")}
+          "not_assessed": ("muted", "Not assessed"), "experimental": ("muted", "Experimental")}
 
 
 def _tick(v):
     if v is None or isinstance(v, str):
         return "<span class='muted'>n/a</span>"
     return "<b class='bad'>yes</b>" if v else "<span class='muted'>no</span>"
+
+
+def _plaque_result(p):
+    if not p.get("scored", True):
+        return f"<span class='muted'>not scored ({_e(p.get('unscored_reason') or 'non-diagnostic')})</span>"
+    return "<b>High-risk features (experimental)</b>" if p["high_risk"] else _e(p["composition"])
 
 
 def _risk_section(risk):
@@ -64,20 +70,27 @@ def _risk_section(risk):
         f"<td>{_tick(p['features']['positive_remodelling'])}"
         f"{' <span class=muted>(' + format(p['remodelling_index'], '.2f') + ')</span>' if p.get('remodelling_index') else ''}</td>"
         f"<td>{_tick(p['features']['spotty_calcium'])}</td>"
-        f"<td>{'<b class=bad>High-risk plaque</b>' if p['high_risk'] else _e(p['composition'])}</td></tr>"
+        f"<td>{_plaque_result(p)}</td></tr>"
         for p in risk["plaques"]) or "<tr><td colspan=6 class='muted'>No plaque found.</td></tr>"
     b = risk["burden"]
+    scores = (f"SIS {risk['sis']}, SSS {risk['sss']}, Leiden score {risk['leiden']:.1f}, total plaque "
+              f"{b['total_plaque_mm3']:.0f} mm&sup3;, percent atheroma volume {b['percent_atheroma_volume']:.1f}% "
+              f"(coronary dominance assumed {_e(risk['dominance_assumed'])})")
+    if not risk.get("reportable", True):
+        scores = f"Unverified values, for checking only: CAD-RADS {_e(risk['unverified']['cadrads'])}; {scores}"
+    excluded = b.get("excluded_plaque_mm3", 0)
+    if excluded:
+        scores += f". {excluded:.0f} mm&sup3; in non-diagnostic segments is listed but not scored"
     return f"""<h2>Heart-attack risk markers</h2>
 <div class="card"><div style="font-size:20px;font-weight:700">CAD-RADS {_e(risk['cadrads'])}</div>
-<div class="muted">{_e(risk['summary'])}. SIS {risk['sis']}, SSS {risk['sss']}, Leiden score
-{risk['leiden']:.1f}, total plaque {b['total_plaque_mm3']:.0f} mm&sup3;, percent atheroma volume
-{b['percent_atheroma_volume']:.1f}% (coronary dominance assumed {_e(risk['dominance_assumed'])}).</div>
+<div class="muted">{_e(risk['summary'])}. {scores}.</div>
 <p class="flag">{_e(risk['disclaimer'])}</p></div>
 <div class="card scroll"><table><tr><th>Marker</th><th>This scan</th><th>Threshold</th><th>Status</th>
 <th>Source</th></tr>{rows}</table></div>
 <div class="card scroll"><table><tr><th>Plaque</th><th>Narrowing</th><th>Low-attenuation</th>
 <th>Positive remodelling</th><th>Spotty calcium</th><th>Result</th></tr>{plaque_rows}</table>
-<div class="muted">High-risk plaque = 2 or more features in one plaque (CAD-RADS 2.0). Napkin-ring sign is
+<div class="muted">High-risk plaque = 2 or more features in one plaque (CAD-RADS 2.0). It is experimental here:
+not validated on real scans, and left out of the CAD-RADS line. Napkin-ring sign is
 not assessed.</div></div>"""
 
 
@@ -88,12 +101,13 @@ def render_report(results, out_path, image_dir):
     for seg in r["segments"]:
         pq = seg.get("plaque") or {}
         sev = seg["max_stenosis_pct"]
-        cls = "bad" if sev >= 50 else ""
+        cls = "bad" if sev >= 50 and not seg.get("nondiagnostic") else ""
         flags = "<br>".join(f"<span class='flag'>{_e(f['message'])}</span>" for f in seg["flags"]) or \
             "<span class='muted'>none</span>"
         rows.append(f"<tr><td><b>{_e(seg['name'])}</b></td><td>{seg['length_mm']:.0f}</td>"
-                    f"<td class='{cls}'>{sev:.0f}%</td><td>{_e(seg['band'])}</td>"
-                    f"<td>{pq.get('low_attenuation', 0):.1f}</td><td>{pq.get('noncalcified', 0):.1f}</td>"
+                    + (f"<td class='muted'>non-diagnostic</td><td>-</td>" if seg.get("nondiagnostic") else
+                       f"<td class='{cls}'>{sev:.0f}%</td><td>{_e(seg['band'])}</td>")
+                    + f"<td>{pq.get('low_attenuation', 0):.1f}</td><td>{pq.get('noncalcified', 0):.1f}</td>"
                     f"<td>{pq.get('calcified', 0):.1f}</td><td>{flags}</td></tr>")
     lesion_cards = []
     for les in r["lesions"]:
@@ -108,6 +122,8 @@ def render_report(results, out_path, image_dir):
             f"({_e(les['band'])})</div><div class='muted'>min {les['d_min_mm']:.2f} mm / ref "
             f"{les['d_ref_mm']:.2f} mm</div>"
             + ("<div class='flag'>On a bridged gap: may be an artefact</div>" if les.get("at_bridged_gap") else "")
+            + ("" if les.get("graded", True) else
+               "<div class='flag'>Reference on one side only: not graded</div>")
             + "</div>")
     arteries = []
     for a in r["arteries"]:
@@ -117,9 +133,18 @@ def render_report(results, out_path, image_dir):
             f"<tr><td><b>{_e(a['name'])}</b>{' <span class=muted>(' + _e(a['parent']) + ')</span>' if a['parent'] else ''}</td>"
             f"<td>{a['length_mm']:.0f}</td><td>{(worst or {}).get('stenosis_pct', 0):.0f}%</td>"
             f"<td>{a['label_conf']:.2f} <span class='muted'>{_e(a['label_method'])}</span></td>"
-            f"<td>{flow.get('distal', '-')}</td></tr>")
+            f"<td>{_e(flow.get('distal') if flow.get('distal') is not None else (flow.get('note') or '-'))}</td></tr>")
     scan_flags = "".join(f"<li class='flag'>{_e(f['message'])}</li>" for f in r["scan_flags"]) or \
-        "<li class='muted'>none</li>"
+        "<li class='muted'>no scan-level contrast problem found</li>"
+    rel = r.get("reliability") or {"verdict": "usable", "reasons": []}
+    verdict_text = {"usable": "Result usable: no plausibility check failed",
+                    "limited": "Result limited: check the points below before relying on it",
+                    "unreliable": "Result NOT reliable: CAD-RADS and risk markers are withheld"}[rel["verdict"]]
+    reasons = list(rel["reasons"]) + [w for w in r.get("warnings", [])]
+    reliability = (f"<div class='card {'bad' if rel['verdict'] == 'unreliable' else ''}'>"
+                   f"<div style='font-size:18px;font-weight:700'>{_e(verdict_text)}</div>"
+                   + ("<ul>" + "".join(f"<li class='flag'>{_e(x)}</li>" for x in reasons) + "</ul>" if reasons else "")
+                   + "</div>")
     timing = "".join(f"<tr><td>{_e(t['stage'])}</td><td>{t['seconds']:.1f} s</td></tr>" for t in r["timing"])
     truth = ""
     if r.get("truth_lesions"):
@@ -136,6 +161,7 @@ def render_report(results, out_path, image_dir):
 <h1>HridayMap coronary report</h1>
 <div class="muted">Case {_e(r['case']['id'])} &middot; segmenter: {_e(r['case']['segmenter'])}
  &middot; total {r['total_seconds']:.0f} s</div>
+{reliability}
 <h2>Arteries</h2><div class="card scroll"><table><tr><th>Artery</th><th>Length mm</th><th>Worst</th>
 <th>Label confidence</th><th>Flow ratio (experimental)</th></tr>{''.join(arteries)}</table></div>
 {risk_html}

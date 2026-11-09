@@ -13,6 +13,7 @@ Per patient: CAD-RADS 2.0 category/P/HRP, SIS, SSS, Leiden score, LAP burden, to
 plaque volume, pericoronary fat attenuation (RCA, LAD).
 """
 import re
+import warnings
 
 import numpy as np
 from scipy import ndimage
@@ -67,6 +68,11 @@ MIN_PLAQUE_MM3 = 5.0     # a plaque with no narrowing and no remodelling must ho
                          # smaller voxel clusters are partial volume where vessels touch
                          # muscle or chambers (seen on healthy synthetic hearts)
 MIN_LESION_PCT = 15.0    # narrowings below this are within measurement noise
+# High-risk plaque is not validated on real scans: with expert lumen labels on 12 ImageCAS
+# scans, positive remodelling fired on ~98% of plaques and 10 of 12 scans had an HRP. No
+# public dataset here has plaque labels to check it. Until it is validated, HRP is shown as
+# experimental and is left out of the CAD-RADS string.
+HRP_VALIDATED = False
 
 
 def scct_id(name):
@@ -95,7 +101,8 @@ def _take(a, idx):
 
 
 def outer_wall(planes_ct, lumen_diam, step_mm, valley_hu=-20.0, n_angles=36, reach_mm=3.0,
-               min_valid=0.4):
+               min_valid=0.4, rise_hu=60.0, trim_pct=None,
+               calcium_hu=350.0):
     """Outer vessel diameter per cross-section from radial HU profiles.
 
     Along each of n_angles rays: find the first fat valley outside the lumen (smoothed HU
@@ -123,6 +130,16 @@ def outer_wall(planes_ct, lumen_diam, step_mm, valley_hu=-20.0, n_angles=36, rea
     fat = (vals < valley_hu) & window
     found = fat.any(2)
     first = np.argmax(fat, axis=2)
+    idx = np.arange(len(radii))
+    # a ray that falls from the lumen and climbs again before reaching fat has crossed into
+    # another bright structure (a vein, a neighbouring artery, a ventricle; a 60 HU rise after
+    # 0.5 mm smoothing, which a grazed vein edge gives and noise rarely does): its "outer wall"
+    # would be that structure's far side. On real scans this widened the outer wall at
+    # plaques by ~40% (12 ImageCAS scans, expert lumen labels).
+    past_lumen = (radii >= r_l) & (idx < first[..., None]) & (vals < calcium_hu)
+    run_min = np.minimum.accumulate(np.where(past_lumen, vals, np.inf), axis=2)
+    crossed = (past_lumen & (vals - run_min > rise_hu)).any(2)
+    found &= ~crossed
     # fat level: deepest point within 1 mm past where fat begins
     k = max(int(round(1.0 / step_mm)), 1)
     seg = np.stack([_take(vals, np.minimum(first + j, len(radii) - 1)) for j in range(k + 1)], -1)
@@ -130,7 +147,6 @@ def outer_wall(planes_ct, lumen_diam, step_mm, valley_hu=-20.0, n_angles=36, rea
     v_min = seg.min(-1)
     # tissue level: the outermost flat stretch inside the fat - the plaque plateau when there
     # is plaque, otherwise the lumen centre. The edge goes half-way between it and the fat.
-    idx = np.arange(len(radii))
     grad = np.abs(np.gradient(vals, axis=2))
     between = idx < first[..., None]
     gmax = np.max(np.where(between, grad, 0), axis=2, keepdims=True)
@@ -149,9 +165,14 @@ def outer_wall(planes_ct, lumen_diam, step_mm, valley_hu=-20.0, n_angles=36, rea
     low_contrast = (v_in - v_min) < 30.0
     r_edge = np.where(low_contrast | ~has, radii[first], r_edge)
     valid = found.mean(1)
-    r2 = np.where(found, r_edge ** 2, np.nan)
-    with np.errstate(invalid="ignore"):
-        d = 2 * np.sqrt(np.nanmean(r2, axis=1))
+    r = np.where(found, r_edge, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        # area-equivalent diameter over the rays, leaving out the widest fifth (rays that
+        # still slipped along a neighbour)
+        if trim_pct is not None:
+            r = np.where(r <= np.nanpercentile(r, trim_pct, axis=1, keepdims=True), r, np.nan)
+        d = 2 * np.sqrt(np.nanmean(r ** 2, axis=1))
     d[valid < min_valid] = np.nan
     return d, valid
 
@@ -167,7 +188,7 @@ def outer_profile(planes_ct, diam, ref, s, cfg=DEFAULT, start_mm=0.0, junctions=
     ok_fit = ok & ~near_junction
     if ok_fit.sum() >= 6:
         line, _ = robust_line(s, np.where(ok_fit, d_out, 0.0), ok_fit)
-        pv_offset = float(np.median((d_out - diam)[ok_fit]) / 2)
+        pv_offset = max(float(np.median((d_out - diam)[ok_fit]) / 2), 0.0)
     else:
         line, pv_offset = ref + 0.8, 0.4
     ratio = np.where(ok, d_out / line, np.nan)
@@ -222,7 +243,7 @@ def find_plaques(artery, outer, vox_info, spacing, cfg=DEFAULT):
     present = by_content | bulge
     skip = s < (artery["lm_mm"] if artery["name"] != "LAD" else 0.0)
     if artery["kind"] == "side":
-        skip |= s < 3.0
+        skip |= s < artery.get("start_mm", 3.0)
     skip |= (s < cfg.trim_mm) | (s > s[-1] - cfg.trim_mm)
     present &= ~skip
     gap = max(int(round(1.0 / step)), 1)                # join plaques up to 1 mm apart
@@ -281,18 +302,20 @@ def _assess(artery, outer, vox_info, vol, a, b, present, spacing, cfg):
     # wall is unmeasurable, e.g. a side branch's first mm inside its parent)
     usable = np.isfinite(outer["ratio"]) & ~present & ~outer["near_junction"]
     if artery["kind"] == "side":
-        usable &= s >= 3.0
+        usable &= s >= artery.get("start_mm", 3.0)
     prox = usable & (s >= s[a] - 6) & (s <= s[a] - 1)
     dist = usable & (s >= s[b] + 1) & (s <= s[b] + 6)
     refs = [float(np.median(d_out[m])) for m in (prox, dist) if m.sum() >= 2]
     inside = np.where(outer["near_junction"][a:b + 1], np.nan, d_out[a:b + 1])
-    if np.isfinite(inside).any():
+    detail["reference_sides"] = len(refs)
+    # the index is defined against the mean of a proximal and a distal reference: with one
+    # side missing (vessel end, branch origin) it is not assessed rather than guessed
+    if np.isfinite(inside).any() and len(refs) == 2:
         av = float(np.nanmax(inside))
-        ref = float(np.mean(refs)) if refs else float(np.nanmedian(outer["line"][a:b + 1]))
+        ref = float(np.mean(refs))
         ri = av / ref
         feat["positive_remodelling"] = bool(ri > PR_CUT)
-        detail.update(remodelling_index=round(ri, 3), outer_mm=round(av, 2),
-                      outer_ref_mm=round(ref, 2), reference_sides=len(refs))
+        detail.update(remodelling_index=round(ri, 3), outer_mm=round(av, 2), outer_ref_mm=round(ref, 2))
     n_feat = sum(bool(feat[k]) for k in ("low_attenuation", "positive_remodelling", "spotty_calcium"))
     soft = float(vol[1, a:b + 1].sum() + vol[2, a:b + 1].sum())
     calc = float(vol[3, a:b + 1].sum())
@@ -352,9 +375,10 @@ def pericoronary_fat(ct, spacing, points, tangents, s, d_vessel, s0, s1, kvp=Non
 
 
 # ---------------------------------------------------------------- patient-level scores
-def cadrads2(segment_rows, plaques, sis, nondiagnostic_segments=()):
+def cadrads2(segment_rows, plaques, sis, nondiagnostic_segments=(), include_hrp=HRP_VALIDATED):
     """CAD-RADS 2.0 string, e.g. '4A/P2/HRP'. Narrowings in non-diagnostic segments (here:
-    bridged gaps) are left out of the category and add the N modifier."""
+    bridged gaps) are left out of the category and add the N modifier. The HRP modifier is
+    added only when include_hrp (see HRP_VALIDATED)."""
     rows = [r for r in segment_rows if r["name"] not in nondiagnostic_segments]
     worst = max([r["max_stenosis_pct"] for r in rows], default=0.0)
     lm = max([r["max_stenosis_pct"] for r in rows if r["name"] == "LM"], default=0.0)
@@ -385,7 +409,7 @@ def cadrads2(segment_rows, plaques, sis, nondiagnostic_segments=()):
     if cat not in ("0", "N"):
         p = 1 if sis <= 2 else 2 if sis <= 4 else 3 if sis <= 7 else 4
         parts.append(f"P{p}")
-        if any(pl["high_risk"] for pl in plaques):
+        if include_hrp and any(pl["high_risk"] for pl in plaques):
             parts.append("HRP")
         if nondiag:
             parts.append("N")
@@ -441,7 +465,19 @@ def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
               nondiagnostic_segments=()):
     """vessel_by_segment: segment name -> vessel volume (mm3, inside the outer wall).
     LAP burden uses the vessel volume of the plaque-containing segments (SCOT-HEART);
-    percent atheroma volume uses all analysed segments (PARADIGM)."""
+    percent atheroma volume uses all analysed segments (PARADIGM).
+
+    Plaques touching a non-diagnostic segment are listed but not scored: across a bridged
+    gap there is no lumen, so all tissue inside the reference tube would read as plaque."""
+    nd = set(nondiagnostic_segments)
+    for p in plaques:
+        p["scored"] = not (set(p.get("segments") or [p["segment"]]) & nd)
+        if not p["scored"]:
+            p["unscored_reason"] = "non-diagnostic segment"
+    excluded = [p for p in plaques if not p["scored"]]
+    plaques = [p for p in plaques if p["scored"]]
+    plaque_segments = {k: v for k, v in (plaque_segments or {}).items() if k not in nd}
+    vessel_by_segment = {k: v for k, v in vessel_by_segment.items() if k not in nd}
     scores = segment_scores(segment_rows, plaques, plaque_segments, nondiagnostic_segments)
     cadrads, cat = cadrads2(segment_rows, plaques, scores["sis"], nondiagnostic_segments)
     # volumes from the accepted plaques only (voxel specks rejected as noise are left out)
@@ -460,9 +496,11 @@ def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
                 "status": status, "threshold": threshold, "source": SOURCES[key], "note": note}
 
     markers = [
-        marker("hrp", "High-risk plaque", len(hrp),
+        marker("hrp", "High-risk plaque (experimental)", len(hrp),
                f"{len(hrp)} plaque(s) with 2+ high-risk features" if hrp else "none",
-               "present" if hrp else "absent", ">= 2 of: low-attenuation, remodelling, spotty calcium"),
+               ("present" if hrp else "absent") if HRP_VALIDATED else "experimental",
+               ">= 2 of: low-attenuation, remodelling, spotty calcium",
+               None if HRP_VALIDATED else "not validated on real scans; left out of CAD-RADS"),
         marker("lap_burden", "Low-attenuation plaque burden", round(lap_burden, 2),
                f"{lap_burden:.1f}% of vessel volume", "present" if lap_burden > 4 else "absent", "> 4%"),
         marker("tpv", "Total plaque volume", round(tpv, 1), f"{tpv:.0f} mm3",
@@ -483,7 +521,7 @@ def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
     markers.append(marker("leiden", "Leiden CCTA risk score", scores["leiden"],
                           f"{scores['leiden']:.1f}: {lcat}",
                           "present" if scores["leiden"] > 5 else "absent", "> 5 (6-20), > 20 high"))
-    assessed = [m for m in markers if m["status"] != "not_assessed"]
+    assessed = [m for m in markers if m["status"] in ("present", "absent")]
     return {
         "disclaimer": DISCLAIMER,
         "cadrads": cadrads, "cadrads_category": cat, "cadrads_source": SOURCES["cadrads"],
@@ -492,9 +530,22 @@ def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
         "burden": {"total_plaque_mm3": round(tpv, 1), "lap_mm3": round(lap, 1),
                    "vessel_mm3": round(vessel_volume_mm3, 1),
                    "plaque_segment_vessel_mm3": round(plaque_vessel, 1),
-                   "lap_burden_pct": round(lap_burden, 2), "percent_atheroma_volume": round(pav, 2)},
-        "pcat": pcat, "plaques": plaques, "markers": markers,
+                   "lap_burden_pct": round(lap_burden, 2), "percent_atheroma_volume": round(pav, 2),
+                   "excluded_plaque_mm3": round(sum(sum(p["volume_mm3"].values()) for p in excluded), 1)},
+        "pcat": pcat, "plaques": plaques + excluded, "markers": markers, "reportable": True,
         "summary": f"{sum(m['status'] == 'present' for m in assessed)} of {len(assessed)} "
                    f"assessed risk markers present",
         "segments_scct": scores["segments"],
     }
+
+
+def withhold(risk, reasons):
+    """An unreliable result keeps its numbers for checking, but loses its clinical summary."""
+    risk = dict(risk)
+    risk["unverified"] = {k: risk[k] for k in ("cadrads", "cadrads_category", "markers", "summary")}
+    risk["reportable"] = False
+    risk["cadrads"], risk["cadrads_category"] = "Not reportable", None
+    risk["markers"] = [dict(m, status="not_assessed", display="withheld: result unreliable")
+                       for m in risk["markers"]]
+    risk["summary"] = "Withheld because the result is unreliable: " + "; ".join(reasons)
+    return risk

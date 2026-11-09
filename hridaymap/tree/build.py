@@ -29,13 +29,26 @@ def find_roots(g, aorta, spacing, cfg=DEFAULT):
     return [(r, dd) for _, r, dd in roots[:2]]
 
 
+def ascending_aorta(masks, spacing):
+    """The aorta part beside the heart. The crop can also hold the descending aorta, and
+    a root found on it is not a coronary ostium (seen on a real scan)."""
+    ao = masks["aorta"]
+    lab, n = ndimage.label(ao)
+    if n <= 1:
+        return ao
+    near = masks["LV"] if "LV" in masks and masks["LV"].any() else masks["heart"]
+    close = ndimage.distance_transform_edt(~near, sampling=spacing) <= 10.0
+    counts = ndimage.sum(close, lab, index=np.arange(1, n + 1))
+    return lab == int(np.argmax(counts)) + 1
+
+
 def build_tree(mask, spacing, masks, cfg=DEFAULT):
-    mask, mask_bridges = bridge_mask(mask, masks["aorta"], spacing, cfg.bridge_mm,
-                                     cfg.ostium_max_mm)
+    aorta = ascending_aorta(masks, spacing)
+    mask, mask_bridges = bridge_mask(mask, aorta, spacing, cfg.bridge_mm, cfg.ostium_max_mm)
     g = skeleton_graph(mask, spacing)
     if g.number_of_nodes() == 0:
         return {"arteries": [], "bridges": [], "warnings": ["empty segmentation"]}
-    roots = find_roots(g, masks["aorta"], spacing, cfg)
+    roots = find_roots(g, aorta, spacing, cfg)
     warnings = []
     if not roots:
         return {"arteries": [], "bridges": [], "warnings": ["no artery reaches the aorta"]}

@@ -58,8 +58,10 @@ def naive_profile(mask, spacing, voxel_points, cfg=DEFAULT):
     return {"area": area, "diam": 2 * np.sqrt(area / np.pi), "s_mm": arc}
 
 
-def robust_line(s, d, valid, iters=8):
-    """Straight-line reference through the healthy parts (drops narrowings and bulges)."""
+def robust_line(s, d, valid, iters=8, band=0.15):
+    """Straight-line reference through the healthy parts (drops narrowings and bulges).
+    The band is symmetric: an asymmetric one kept points well above the line and biased
+    the reference, and so every narrowing, upward."""
     keep = valid.copy()
     fit = np.full_like(d, np.nan)
     for _ in range(iters):
@@ -67,7 +69,7 @@ def robust_line(s, d, valid, iters=8):
             break
         coef = np.polyfit(s[keep], d[keep], 1)
         fit = np.polyval(coef, s)
-        new = valid & (d > 0.9 * fit) & (d < 1.3 * fit)
+        new = valid & (d > (1 - band) * fit) & (d < (1 + band) * fit)
         if (new == keep).all():
             break
         keep = new
@@ -76,16 +78,22 @@ def robust_line(s, d, valid, iters=8):
     return np.maximum(fit, 1e-3), keep
 
 
-def analyse_profile(s, d, cfg=DEFAULT, start_mm=None):
+def analyse_profile(s, d, cfg=DEFAULT, start_mm=None, junctions=()):
     """Find narrowings in a diameter profile.
 
     % stenosis = 1 - (minimum diameter / reference diameter), with the reference a straight
-    line through the healthy stretch before and after each narrowing.
+    line through the healthy stretch before and after each narrowing. Each lesion records
+    how many sides had a healthy reference: a narrowing at a vessel end has only one, and
+    natural taper there reads as narrowing, so it is reported but not graded.
+    Branch mouths (junctions, mm) widen the lumen and are left out of the reference.
     """
     s, d = np.asarray(s, float), np.asarray(d, float)
     lo = s[0] + (cfg.trim_mm if start_mm is None else start_mm)
     valid = (s >= lo) & (s <= s[-1] - cfg.trim_mm) & np.isfinite(d)
-    ref, _ = robust_line(s, d, valid)
+    fit_ok = valid.copy()
+    for j in junctions:
+        fit_ok &= np.abs(s - j) > 2.0
+    ref, _ = robust_line(s, d, fit_ok if fit_ok.sum() >= 4 else valid)
     ratio = d / ref
     pct_point = np.where(valid, np.clip(1 - ratio, 0, 1), 0.0)
 
@@ -104,7 +112,7 @@ def analyse_profile(s, d, cfg=DEFAULT, start_mm=None):
         if (b - a + 1) * step < 1.0:
             continue
         i_min = a + int(np.argmin(d[a:b + 1]))
-        healthy = valid & (ratio >= 0.92)
+        healthy = fit_ok & (ratio >= 0.92)
         before = healthy & (s < s[a]) & (s >= s[a] - cfg.healthy_window_mm)
         after = healthy & (s > s[b]) & (s <= s[b] + cfg.healthy_window_mm)
         both = before | after
@@ -115,14 +123,23 @@ def analyse_profile(s, d, cfg=DEFAULT, start_mm=None):
         else:
             d_ref = float(ref[i_min])
         pct = float(np.clip(1 - d[i_min] / d_ref, 0, 1))
-        pct_point[a:b + 1] = np.clip(1 - d[a:b + 1] / d_ref, 0, 1)
         band, cat = cadrads(pct)
+        sides = int(before.sum() >= 2) + int(after.sum() >= 2)
+        # an ostial narrowing (left main, ostial RCA) has nothing healthy before it by
+        # anatomy: grade it against the distal side, as readers do
+        ostial = s[a] - lo <= 2.0 and after.sum() >= 2
+        graded = sides == 2 or ostial
+        if graded:
+            pct_point[a:b + 1] = np.clip(1 - d[a:b + 1] / d_ref, 0, 1)
         lesions.append({"start_idx": int(a), "end_idx": int(b), "min_idx": int(i_min),
                         "s_mm": float(s[i_min]), "length_mm": float(s[b] - s[a]),
                         "d_min_mm": float(d[i_min]), "d_ref_mm": d_ref,
-                        "stenosis_pct": round(100 * pct, 1), "band": band, "cadrads": cat})
+                        "stenosis_pct": round(100 * pct, 1), "band": band, "cadrads": cat,
+                        "reference_sides": sides, "ostial": bool(ostial), "graded": bool(graded)})
     return {"ref": ref, "pct_point": pct_point, "lesions": lesions, "valid": valid}
 
 
 def worst_lesion(lesions):
-    return max(lesions, key=lambda l: l["stenosis_pct"]) if lesions else None
+    """Worst graded narrowing (one-sided ones are shown but not graded)."""
+    graded = [l for l in lesions if l.get("graded", True)]
+    return max(graded, key=lambda l: l["stenosis_pct"]) if graded else None

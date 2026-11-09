@@ -25,5 +25,9 @@ def pressure_ratio(s_mm, diam_mm, lesions, pa_mmhg=93.0, q_ref_ml_s=2.5, d_ref_m
         a_ref = np.pi * (les["d_ref_mm"] * 0.5e-3) ** 2
         loss = K_EXP * RHO / 2 * (q / a_min) ** 2 * (1 - a_min / a_ref) ** 2
         dp[les["end_idx"]:] += loss
-    ratio = np.clip((pa_mmhg * MMHG - dp) / (pa_mmhg * MMHG), 0, 1)
+    raw = (pa_mmhg * MMHG - dp) / (pa_mmhg * MMHG)
+    if raw[-1] < 0:     # a pressure drop above the inlet pressure: the model does not apply
+        return {"ratio": None, "distal": None, "experimental": True,
+                "note": "not computed: the simplified model breaks down for this artery"}
+    ratio = np.clip(raw, 0, 1)
     return {"ratio": ratio, "distal": round(float(ratio[-1]), 3), "experimental": True}
