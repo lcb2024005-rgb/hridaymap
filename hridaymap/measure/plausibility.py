@@ -1,15 +1,18 @@
 """Is this result believable? Checks that decide whether the clinical summary (CAD-RADS,
 risk markers) may be shown at all (section 6.5).
 
-Three levels:
+Four levels:
   hard     the whole result is not reportable (an impossible tree, a model below target)
   artery   one artery cannot be assessed; its segments become non-diagnostic (CAD-RADS N)
   caution  shown to the reader, result still reported
+  branch   side path excluded from grading without voting on scan reliability
 
 The limits catch impossible results, not unusual anatomy. They are deliberately loose and
 are not validated cut-offs; where a number was set from data, the comment says which.
 """
 import numpy as np
+
+from .calibration import centreline_hu
 
 MAINS = ("LAD", "LCX", "RCA")
 MODEL_DICE_TARGET = 0.75      # the plan's own week-2 validation target
@@ -55,6 +58,25 @@ def tree_checks(arts, n_bridges, lumen_mm3):
     if lumen_mm3 > MAX_LUMEN_MM3:
         out.append(check("caution", "large_segmentation",
                          f"{lumen_mm3 / 1000:.1f} cm3 segmented as artery: may include other vessels"))
+    return out
+
+
+def branch_checks(arts, ct, spacing, blood_hu):
+    """Flag a side path whose centreline is too dim to grade confidently."""
+    # Same half-volume boundary as seg.baseline.intensity_probability. Under linear
+    # partial-volume mixing, equal parts aortic blood and fat (-80 HU) give this
+    # midpoint. A lumen centre should be blood-dominated. No fit to the test scans.
+    midpoint = (blood_hu - 80.0) / 2
+    out = []
+    for a in arts:
+        if a["kind"] != "side":
+            continue
+        hu = float(centreline_hu(ct, spacing, a["points"]).mean())
+        if hu < midpoint:
+            name = a["name"]
+            out.append(check("branch", "doubtful_branch",
+                             f"{name}: could not be assessed (poorly opacified; "
+                             "may be a tracing error or a poorly filled vessel)", [name]))
     return out
 
 
@@ -108,7 +130,7 @@ def verdict(checks, nondiagnostic_mm, analysed_mm):
         v = "limited"
     else:
         v = "usable"
-    order = {"hard": 0, "artery": 1, "caution": 2}
+    order = {"hard": 0, "artery": 1, "caution": 2, "branch": 3}
     reasons = [c["message"] for c in sorted(checks, key=lambda c: order[c["level"]])]
     if frac > 0.3:
         reasons.append(f"{100 * frac:.0f}% of the analysed length is non-diagnostic")

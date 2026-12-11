@@ -51,3 +51,4 @@ def test_gap_is_bridged_and_recorded(synthetic_case):
     tree = build_tree(keep, c["spacing"], c["masks"])
     lad = next(a for a in tree["arteries"] if a["name"] == "LAD")
     assert tree["bridges"] and lad["bridged_s"]
+    assert any("LAD" in b.get("arteries", []) for b in tree["bridges"])

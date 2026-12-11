@@ -20,8 +20,8 @@ from .measure.calibration import (aortic_blood_pool, contrast_checks, proximal_l
                                   thresholds)
 from .measure.cpr import cpr_from_planes, save_cpr_png
 from .measure.flags import CHECK, segment_flags
-from .measure.plausibility import (check, descendants, lumen_checks, model_checks, tree_checks,
-                                   verdict)
+from .measure.plausibility import (branch_checks, check, descendants, lumen_checks, model_checks,
+                                   tree_checks, verdict)
 from .measure.flow_1d import pressure_ratio
 from .measure.plaque import analyse_plaque, per_artery_totals
 from .measure.risk import find_plaques, outer_profile, pericoronary_fat
@@ -272,6 +272,8 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
 
     # ---------------- 6. present ----------------
     with stage(5) as st:
+        branch_warnings = branch_checks(arts, ct, sp, blood["mean"])
+        doubtful = {c["arteries"][0]: c for c in branch_warnings}
         seg_rows = []
         for a in arts:
             for name, s0, s1 in a["segments"]:
@@ -291,6 +293,9 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                        "mean_prob": round(float(a["c_prob"][sel].mean()), 3) if sel.any() else 0.0,
                        "mean_disagreement": round(float(a["c_dis"][sel].mean()), 3) if sel.any() else 0.0}
                 row["flags"] = segment_flags(row, a, row["plaque"], scan_flags, art_flags, cfg)
+                if a["name"] in doubtful:
+                    warning = doubtful[a["name"]]
+                    row["flags"].append({"kind": warning["code"], "check": CHECK, "message": warning["message"]})
                 if ungraded is not None and ungraded >= 25:
                     row["flags"].append({"kind": "one_sided_reference", "check": CHECK,
                                          "message": f"{ungraded:.1f}% narrowing with a healthy reference on one "
@@ -299,17 +304,22 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
 
         # is the whole result believable? (impossible trees, arteries outside contrast,
         # a model below target) - decides whether CAD-RADS and the markers are shown
-        checks = resource_checks + tree_checks(arts, len(tree["bridges"]), float(vol)) + lumen \
-            + model_checks(model_info)
+        # A doubtful side branch is shown for review but gets no vote in the scan verdict.
+        retained = [a for a in arts if a["name"] not in doubtful]
+        n_bridges = sum(not b.get("arteries") or any(n not in doubtful for n in b["arteries"])
+                        for b in tree["bridges"])
+        checks = (resource_checks + tree_checks(retained, n_bridges, float(vol)) + lumen
+                  + model_checks(model_info) + branch_warnings)
         lost = descendants(arts, {n for c in checks if c["level"] == "artery" for n in c["arteries"]})
-        nondiagnostic = sorted({l["segment"] for l in lesions if l["at_bridged_gap"]}
-                               | {r["name"] for r in seg_rows if r["artery"] in lost
-                                  or any(f["kind"] == "bridged_gap" for f in r["flags"])}
-                               | {r["name"] for r in seg_rows if (r["ungraded_max_pct"] or 0) >= 50}
-                               | {c["arteries"][0] for c in checks if c["code"] == "missing_main"})
-        analysed = sum(r["length_mm"] for r in seg_rows)
-        reliability = verdict(checks, sum(r["length_mm"] for r in seg_rows if r["name"] in nondiagnostic),
-                              analysed)
+        nondiagnostic = ({l["segment"] for l in lesions if l["at_bridged_gap"]}
+                         | {r["name"] for r in seg_rows if r["artery"] in lost
+                            or any(f["kind"] == "bridged_gap" for f in r["flags"])}
+                         | {r["name"] for r in seg_rows if (r["ungraded_max_pct"] or 0) >= 50}
+                         | {c["arteries"][0] for c in checks if c["code"] == "missing_main"})
+        assessed = [r for r in seg_rows if r["artery"] not in doubtful]
+        reliability = verdict(checks, sum(r["length_mm"] for r in assessed if r["name"] in nondiagnostic),
+                              sum(r["length_mm"] for r in assessed))
+        nondiagnostic.update(doubtful)
         for r in seg_rows:
             r["nondiagnostic"] = r["name"] in nondiagnostic
             if r["nondiagnostic"]:
@@ -332,7 +342,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             if fat and any(r["s0"] < fat["s1"] and r["s1"] > fat["s0"] for r in invalid):
                 fat.update(reliable=False, kvp_note="non-diagnostic segment in sampled interval")
         risk = summarise_risk(seg_rows, plaques, plaque["segments"], vessel_by_segment, pcat,
-                              nondiagnostic)
+                              nondiagnostic, excluded_branches=doubtful)
         if not reliability["reportable"]:
             risk = withhold(risk, reliability["reasons"])
             for p in plaques:

@@ -465,14 +465,16 @@ def segment_scores(segment_rows, plaques, plaque_segments=None, nondiagnostic_se
 
 
 def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
-              nondiagnostic_segments=()):
+              nondiagnostic_segments=(), excluded_branches=()):
     """vessel_by_segment: segment name -> vessel volume (mm3, inside the outer wall).
     LAP burden uses the vessel volume of the plaque-containing segments (SCOT-HEART);
     percent atheroma volume uses all analysed segments (PARADIGM).
 
     Plaques touching a non-diagnostic segment are listed but not scored: across a bridged
     gap there is no lumen, so all tissue inside the reference tube would read as plaque."""
-    nd = set(nondiagnostic_segments)
+    # A dim trace may be a poorly filled vessel. Keep it non-diagnostic for CAD-RADS
+    # even though its stenosis and plaque measurements cannot be scored.
+    nd = set(nondiagnostic_segments) | set(excluded_branches)
     for p in plaques:
         p["scored"] = not (set(p.get("segments") or [p["segment"]]) & nd)
         if not p["scored"]:
@@ -481,8 +483,8 @@ def summarise(segment_rows, plaques, plaque_segments, vessel_by_segment, pcat,
     plaques = [p for p in plaques if p["scored"]]
     plaque_segments = {k: v for k, v in (plaque_segments or {}).items() if k not in nd}
     vessel_by_segment = {k: v for k, v in vessel_by_segment.items() if k not in nd}
-    scores = segment_scores(segment_rows, plaques, plaque_segments, nondiagnostic_segments)
-    cadrads, cat = cadrads2(segment_rows, plaques, scores["sis"], nondiagnostic_segments)
+    scores = segment_scores(segment_rows, plaques, plaque_segments, nd)
+    cadrads, cat = cadrads2(segment_rows, plaques, scores["sis"], nd)
     # volumes from the accepted plaques only (voxel specks rejected as noise are left out)
     tpv = sum(sum(p["volume_mm3"].values()) for p in plaques)
     lap = sum(p["volume_mm3"]["low_attenuation"] for p in plaques)

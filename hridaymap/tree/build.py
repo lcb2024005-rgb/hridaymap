@@ -62,6 +62,8 @@ def build_tree(mask, spacing, masks, cfg=DEFAULT):
     roots_paths = [(r, rooted_paths(g, r)) for r in root_nodes]
     labelled = label_trees(g, roots_paths, masks, spacing, cfg)
 
+    # A bridge shared at a fork still counts if either path is retained.
+    by_edge = {frozenset((b["from"], b["to"])): b for b in bridges}
     arteries = []
     for a in labelled:
         pts = np.array([g.nodes[n]["pos"] for n in a["nodes"]])
@@ -71,11 +73,15 @@ def build_tree(mask, spacing, masks, cfg=DEFAULT):
         lm_mm = 0.0
         if a["lm_nodes"] > 1:
             lm_mm = _arc_at(sp, pts[a["lm_nodes"] - 1])
-        bridged_s = [round(_arc_at(sp, 0.5 * (g.nodes[u]["pos"] + g.nodes[v]["pos"])), 2)
-                     for u, v in zip(a["nodes"][:-1], a["nodes"][1:]) if g.edges[u, v]["bridged"]]
+        bridged_s = []
+        for u, v in zip(a["nodes"][:-1], a["nodes"][1:]):
+            if g.edges[u, v]["bridged"]:
+                by_edge[frozenset((u, v))].setdefault("arteries", []).append(a["name"])
+                bridged_s.append(round(_arc_at(sp, 0.5 * (g.nodes[u]["pos"] + g.nodes[v]["pos"])), 2))
         for b in mask_bridges:
             mid = np.asarray(b["mid_mm"])
             if np.min(np.linalg.norm(sp["points"] - mid, axis=1)) <= 2.5:
+                b.setdefault("arteries", []).append(a["name"])
                 bridged_s.append(round(_arc_at(sp, mid), 2))
         arteries.append({
             "name": a["name"], "kind": a["kind"], "side": a["side"], "parent": a["parent"],

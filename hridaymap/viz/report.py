@@ -142,7 +142,7 @@ def render_report(results, out_path, image_dir):
     scan_flags = "".join(f"<li class='flag'>{_e(f['message'])}</li>" for f in r["scan_flags"]) or \
         "<li class='muted'>no scan-level contrast problem found</li>"
     rel = r.get("reliability") or {"verdict": "usable", "reasons": []}
-    verdict_text = {"usable": "Result usable: no plausibility check failed",
+    verdict_text = {"usable": "Result usable for the assessed vessels",
                     "limited": "Result limited: check the points below before relying on it",
                     "unreliable": "Result NOT reliable: CAD-RADS and risk markers are withheld"}[rel["verdict"]]
     reasons = list(rel["reasons"]) + [w for w in r.get("warnings", [])]
