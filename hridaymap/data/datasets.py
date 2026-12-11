@@ -6,7 +6,7 @@ Synthetic: folders written by hridaymap.phantom.make_dataset (ct.nii.gz, label.n
 """
 import csv
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 SPLIT_NAMES = {"train": "train", "training": "train", "val": "val", "valid": "val",
@@ -28,13 +28,17 @@ def asoca_cases(root):
     root = Path(root)
     cases = []
     for img in sorted(root.rglob("*.nrrd")):
-        if "annotation" in str(img.parent).lower() or "centerline" in str(img).lower():
+        if (img.stem.lower().endswith("_label") or
+                any(part.lower() in {"annotations", "annotation", "centrelines", "centerlines"}
+                    for part in img.relative_to(root).parts[:-1]) or
+                "centerline" in img.stem.lower() or "centreline" in img.stem.lower()):
             continue
         lab = None
         for cand in (img.parent.parent / "Annotations" / img.name,
                      img.parent / img.name.replace(".nrrd", "_label.nrrd")):
             if cand.exists():
                 lab = str(cand)
+                break
         cases.append({"id": f"asoca_{img.stem}", "image": str(img), "label": lab})
     return cases
 
@@ -54,11 +58,23 @@ def apply_split(cases, split_file=None, val_frac=0.1, test_frac=0.1):
     """Attach a 'split' key. Use the official ImageCAS split file when you have it
     (CSV with columns id,split - one row per case), otherwise a deterministic split.
     A case the file does not list is an error: guessing could leak test scans into training."""
+    seen = set()
+    for case in cases:
+        if case["id"] in seen:
+            raise ValueError(f"Duplicate case id: {case['id']}")
+        seen.add(case["id"])
     if split_file:
-        with open(split_file, newline="") as f:
-            table = {row["id"].strip(): row["split"].strip().lower() for row in csv.DictReader(f)}
+        table = {}
+        with open(split_file, newline="", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                cid = row["id"].strip()
+                if not cid or cid in table:
+                    raise ValueError(f"Duplicate or empty split id: {cid!r}")
+                table[cid] = row["split"].strip().lower()
         for c in cases:
             key = c["id"].split("_", 1)[-1]
+            if key != c["id"] and key in table and c["id"] in table:
+                raise ValueError(f"Ambiguous split for {c['id']}")
             name = table.get(key, table.get(c["id"]))
             if name not in SPLIT_NAMES:
                 raise ValueError(f"{c['id']}: split file says {name!r}, expected train, val or test")
@@ -79,6 +95,10 @@ def read_index(processed, split=None):
     cases, seen = [], set()
     for folder in map(Path, folders):
         for c in json.loads((folder / "index.json").read_text()):
+            cid = c["id"]
+            if (not cid or cid in (".", "..") or PureWindowsPath(cid).name != cid
+                    or ":" in cid or cid != cid.rstrip(" .")):
+                raise ValueError("Unsafe case id in index")
             if c["id"] in seen:
                 raise ValueError(f"{c['id']} is in more than one folder (last seen in {folder})")
             seen.add(c["id"])

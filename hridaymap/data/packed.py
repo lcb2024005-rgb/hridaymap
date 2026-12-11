@@ -6,6 +6,7 @@ returns exactly the file that was stored.
 """
 import gzip
 import io
+import json
 import shutil
 import tarfile
 import tempfile
@@ -22,23 +23,47 @@ SEP = "::"
 def pack_cases(folder, index):
     """Move the case folders into folder/cases.tar. Returns index with each file's position."""
     folder = Path(folder)
-    with tarfile.open(folder / TAR, "w") as tar:
+    if (folder / TAR).exists():
+        raise ValueError("Refusing to overwrite cases.tar. Use a new output directory.")
+    ids = [c["id"] for c in index]
+    if len(ids) != len(set(ids)) or not all(_safe_name(cid) for cid in ids):
+        raise ValueError("Invalid or duplicate case id")
+    tmp = folder / (TAR + ".tmp")
+    with tarfile.open(tmp, "w") as tar:
         for c in index:
             tar.add(folder / c["id"], arcname=c["id"])
-    with tarfile.open(folder / TAR, "r") as tar:
+    with tarfile.open(tmp, "r") as tar:
         where = {m.name: [m.offset_data, m.size] for m in tar if m.isfile()}
     packed = []
     for c in index:
         files = {n.split("/", 1)[1]: pos for n, pos in where.items() if n.split("/", 1)[0] == c["id"]}
+        if not files or not all(_safe_name(name) for name in files):
+            raise ValueError(f"Invalid archive contents for {c['id']}")
         packed.append(dict(c, packed=files))
+    # Publish both files before deleting the only unpacked copy.
+    tmp.replace(folder / TAR)
+    manifest = folder / "index.json.tmp"
+    manifest.write_text(json.dumps(packed, indent=2))
+    manifest.replace(folder / "index.json")
+    for c in index:
         shutil.rmtree(folder / c["id"])
     return packed
 
 
+def _safe_name(name):
+    return (bool(name) and name not in (".", "..") and not set("/\\:\x00").intersection(name)
+            and name == name.rstrip(" .") and not Path(name).is_reserved())
+
+
 def _read(tar, offset, size):
+    if offset < 0 or size < 0 or offset + size > Path(tar).stat().st_size:
+        raise ValueError("Invalid packed file offset or size")
     with open(tar, "rb") as f:
         f.seek(offset)
-        return f.read(size)
+        data = f.read(size)
+    if len(data) != size:
+        raise ValueError("Truncated case archive")
+    return data
 
 
 def case_path(case, name):
@@ -79,5 +104,7 @@ def case_folder(case):
         return
     with tempfile.TemporaryDirectory() as tmp:
         for name, (offset, size) in case["packed"].items():
+            if not _safe_name(name):
+                raise ValueError("Unsafe archive file name")
             (Path(tmp) / name).write_bytes(_read(case["tar"], offset, size))
         yield Path(tmp)

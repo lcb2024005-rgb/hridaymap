@@ -77,6 +77,8 @@ def model_checks(model_info):
     dice = model_info.get("val_dice")
     if dice is None:
         return [check("caution", "model_unknown", "Model validation score unknown")]
+    if not np.isfinite(dice) or not 0 <= dice <= 1:
+        return [check("hard", "model_invalid", "Invalid model validation Dice")]
     if dice < MODEL_DICE_TARGET:
         return [check("hard", "model_below_target",
                       f"Segmentation model validation Dice {dice:.2f}, below the {MODEL_DICE_TARGET} target")]

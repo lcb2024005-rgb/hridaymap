@@ -216,7 +216,7 @@ def generate(seed=0, spacing=0.5, rotation=None, blood_hu=450.0, noise_hu=18.0,
     for les in truth_lesions:
         les["point"] = (np.asarray(les.pop("point_heart")) @ R.T + t_shift).tolist()
     return {"ct": ct.astype(np.float32), "spacing": tuple(sp), "label": label, "masks": masks,
-            "oracle_prob": oracle.astype(np.float32),
+            "oracle_prob": oracle.astype(np.float32), "kvp": 120.0,
             "truth": {"vessels": truth_vessels, "lesions": truth_lesions, "rotation": R.tolist(),
                       "blood_hu": blood_hu, "inflamed_rca": bool(inflamed),
                       "calcium_spheres": [(c.tolist(), r) for c, r in calc_spheres]}}

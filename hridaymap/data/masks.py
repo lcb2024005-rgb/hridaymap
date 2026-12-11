@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .io import load_volume
+from .io import aligned_mask, load_volume
 
 CHAMBERS = ("LV", "RV", "LA", "RA")
 # TotalSegmentator v2 file names -> our names
@@ -47,7 +47,7 @@ def run_totalsegmentator(image_path, out_dir, chambers=True, fast=False):
             print("heartchambers_highres failed (licence missing?) - using fallback labelling")
 
 
-def load_masks(mask_dir, shape=None):
+def load_masks(mask_dir, shape=None, grid=None):
     """Collect masks written by TotalSegmentator (or by us) from a folder tree.
 
     Returns dict name -> bool array; chambers present only if found.
@@ -59,6 +59,9 @@ def load_masks(mask_dir, shape=None):
         stem = f.name.split(".")[0]
         name = TS_NAMES.get(stem, stem if stem in ("heart", "aorta") + CHAMBERS else None)
         if name is None or name in masks:
+            continue
+        if grid is not None:
+            masks[name] = aligned_mask(f, grid)
             continue
         arr, _, _ = load_volume(f)
         if shape is not None and arr.shape != tuple(shape):

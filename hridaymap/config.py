@@ -23,6 +23,8 @@ class Config:
     sw_batch_size: int = 2
     sw_overlap: float = 0.5
     tta_flips: bool = True               # flip test-time augmentation -> disagreement map
+    # Resource guard before skeletonising gross foreground failures. Research heuristic.
+    max_tree_volume_mm3: float = 48000.0
     min_component_mm3: float = 3.0       # drop specks smaller than this
 
     # ---- stage 3: vessel tree ----

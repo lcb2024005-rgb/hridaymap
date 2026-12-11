@@ -16,7 +16,7 @@ import numpy as np
 
 from ..config import DEFAULT
 from .datasets import apply_split, find_cases, read_index
-from .io import load_volume, resample, save_volume
+from .io import aligned_mask, load_volume, resample, save_volume, volume_grid
 from .masks import CHAMBERS, has_chambers, load_masks, run_totalsegmentator, totalsegmentator_available
 from .packed import pack_cases
 
@@ -33,27 +33,55 @@ def crop_box(mask, spacing, margin_mm):
     return tuple(slice(int(a), int(b)) for a, b in zip(lo, hi))
 
 
+def _load_case_masks(mask_dir, image, ct, grid):
+    """Restore pre-scanner-space save_case exports only after verifying the CT crop."""
+    folder = Path(mask_dir)
+    sidecar = folder / "meta.json"
+    meta = json.loads(sidecar.read_text()) if sidecar.is_file() else {}
+    if ("origin_xyz" in meta or "direction_xyz" in meta
+            or Path(image).resolve() == (folder / "ct.nii.gz").resolve()
+            or not {"shape", "spacing", "original_spacing", "crop"} <= meta.keys()):
+        return load_masks(folder, grid=grid)
+
+    # Old exports stored the CT and all masks in the same local, zero-origin grid.
+    old_ct, spacing, local = load_volume(folder / "ct.nii.gz")
+    bounds = meta["crop"]
+    if (len(bounds) != 3 or any(not 0 <= a < b <= n for (a, b), n in zip(bounds, ct.shape))
+            or not np.allclose(spacing, grid.GetSpacing()[::-1], atol=1e-5, rtol=0)
+            or not np.allclose(spacing, meta["spacing"], atol=1e-5, rtol=0)):
+        raise ValueError("Legacy mask crop does not match the CT grid")
+    box = tuple(slice(a, b) for a, b in bounds)
+    # Kaggle's --ct-int16 rounds interpolated intensities to whole HU.
+    if (list(old_ct.shape) != meta["shape"] or old_ct.shape != ct[box].shape
+            or not (np.array_equal(old_ct, ct[box]) or np.array_equal(old_ct, np.rint(ct[box])))):
+        raise ValueError("Legacy mask crop does not match the supplied CT")
+    masks = load_masks(folder, grid=local)
+    for name, mask in masks.items():
+        full = np.zeros(ct.shape, dtype=bool)
+        full[box] = mask
+        masks[name] = full
+    return masks
+
+
 def preprocess_case(image, label=None, masks_dir=None, cfg=DEFAULT, do_resample=True,
                     crop=True, chambers=True, require_chambers=False):
     """Load one scan and return a dict with ct, spacing, label, masks (all cropped)."""
     ct, spacing, ref = load_volume(image)
     orig_spacing = spacing
-    lab = load_volume(label)[0] > 0.5 if label else None
-    if do_resample and not np.allclose(spacing, cfg.target_spacing, atol=0.02):
+    if do_resample and not np.allclose(spacing, cfg.target_spacing, atol=1e-5):
         ct, spacing = resample(ct, spacing, cfg.target_spacing, order=1)
-        if lab is not None:
-            lab = resample(lab.astype(np.uint8), orig_spacing, cfg.target_spacing, order=0)[0] > 0
+    grid = volume_grid(ct.shape, spacing, ref)
+    lab = aligned_mask(label, grid) if label else None
 
     if masks_dir is not None:
-        masks = load_masks(masks_dir)
-        masks = {k: _match(v, orig_spacing, spacing, ct.shape) for k, v in masks.items()}
+        masks = _load_case_masks(masks_dir, image, ct, grid)
     elif totalsegmentator_available():
         with tempfile.TemporaryDirectory() as tmp:
             tmp_img = Path(tmp) / "ct.nii.gz"
             # the real orientation: TotalSegmentator reorients by the header
             save_volume(tmp_img, ct, spacing, reference=ref)
             run_totalsegmentator(tmp_img, Path(tmp) / "seg", chambers=chambers)
-            masks = load_masks(Path(tmp) / "seg", shape=ct.shape)
+            masks = load_masks(Path(tmp) / "seg", grid=grid)
     else:
         raise RuntimeError("Need heart and aorta masks: pass masks_dir or install TotalSegmentator")
     if "heart" not in masks or "aorta" not in masks:
@@ -63,12 +91,17 @@ def preprocess_case(image, label=None, masks_dir=None, cfg=DEFAULT, do_resample=
 
     box = crop_box(masks["heart"], spacing, cfg.crop_margin_mm) if crop else \
         tuple(slice(0, n) for n in ct.shape)
+    if not masks["heart"][box].any() or not masks["aorta"][box].any():
+        raise ValueError("Empty heart or aorta in the cropped CT")
+    cropped = volume_grid(ct[box].shape, spacing, grid, tuple(s.start for s in box))
     out = {
+        "reference": cropped,
         "ct": ct[box].astype(np.float32),
         "spacing": tuple(spacing),
         "label": None if lab is None else lab[box],
         "masks": {k: v[box] for k, v in masks.items()},
         "meta": {"image": str(image), "original_spacing": list(orig_spacing),
+                 "origin_xyz": list(cropped.GetOrigin()), "direction_xyz": list(cropped.GetDirection()),
                  "spacing": list(spacing), "crop": [[s.start, s.stop] for s in box],
                  "shape": list(ct[box].shape)},
     }
@@ -78,29 +111,18 @@ def preprocess_case(image, label=None, masks_dir=None, cfg=DEFAULT, do_resample=
     return out
 
 
-def _match(mask, mask_spacing, spacing, shape):
-    if mask.shape == tuple(shape):
-        return mask
-    m = resample(mask.astype(np.uint8), mask_spacing, spacing, order=0)[0] > 0
-    if m.shape != tuple(shape):  # off-by-one from rounding: pad / cut
-        fixed = np.zeros(shape, bool)
-        sl = tuple(slice(0, min(a, b)) for a, b in zip(m.shape, shape))
-        fixed[sl] = m[sl]
-        m = fixed
-    return m
-
-
 def save_case(case, out_dir, ct_int16=False):
     """ct_int16 keeps whole HU, the precision scanners store: about 2.5x smaller on disk."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     sp = case["spacing"]
     ct = np.rint(case["ct"]).astype(np.int16) if ct_int16 else case["ct"]
-    save_volume(out_dir / "ct.nii.gz", ct, sp)
+    ref = case.get("reference")
+    save_volume(out_dir / "ct.nii.gz", ct, sp, ref)
     if case["label"] is not None:
-        save_volume(out_dir / "label.nii.gz", case["label"], sp)
+        save_volume(out_dir / "label.nii.gz", case["label"], sp, ref)
     for k, v in case["masks"].items():
-        save_volume(out_dir / f"{k}.nii.gz", v, sp)
+        save_volume(out_dir / f"{k}.nii.gz", v, sp, ref)
     (out_dir / "meta.json").write_text(json.dumps(case["meta"], indent=2))
 
 
@@ -131,6 +153,10 @@ def main():
     done = {c["id"] for c in read_index(args.done_from)} if args.done_from else set()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if (out / "cases.tar").exists():
+        ap.error("Output already contains cases.tar. Use a new --out and pass the old folder to --done-from.")
+    if not cases:
+        ap.error("No input scans found. Check --root and --dataset.")
     index, failed, used, t0 = [], {}, 0, time.time()
     stopped, in_a_row = None, 0
     for c in cases:
@@ -168,7 +194,8 @@ def main():
         (out / "index.json").write_text(json.dumps(index, indent=2))
     if args.pack and index:
         index = pack_cases(out, index)
-    (out / "index.json").write_text(json.dumps(index, indent=2))
+    else:
+        (out / "index.json").write_text(json.dumps(index, indent=2))
     finished = done | failed.keys() | {c["id"] for c in index}
     (out / "status.json").write_text(json.dumps(
         {"total": len(cases), "done_here": len(index), "done_before": len(done), "failed": failed,

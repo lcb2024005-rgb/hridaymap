@@ -3,6 +3,7 @@ plaque calibration behaviour, flags, and robustness."""
 import json
 
 import numpy as np
+import pytest
 
 from hridaymap.config import DEFAULT
 from hridaymap.measure.calibration import thresholds
@@ -20,6 +21,18 @@ def test_oracle_measures_known_narrowings(synthetic_case, tmp_path):
               "stage6/arteries.glb", "stage6/viewer.json", "stage5/plaque.json"):
         assert (tmp_path / f).exists(), f
     assert len(res["timing"]) == 6
+    nd = {s["name"] for s in res["segments"] if s["nondiagnostic"]}
+    assert nd
+    for segment in res["segments"]:
+        if segment["nondiagnostic"]:
+            assert segment["max_stenosis_pct"] is None
+            assert segment["cadrads"] is None and segment["band"] is None
+            values = [l["stenosis_pct"] for l in res["lesions"] if l["segment"] == segment["name"]]
+            assert segment["ungraded_max_pct"] == max(values, default=None)
+    assert all(not l["graded"] for l in res["lesions"] if l["segment"] in nd)
+    assert all(l["cadrads"] is None and l["band"] == "ungraded"
+               for l in res["lesions"] if not l["graded"])
+    assert all(not a["worst"] or a["worst"]["segment"] not in nd for a in res["arteries"])
 
 
 def test_flags_raised(synthetic_case, tmp_path):
@@ -65,3 +78,65 @@ def test_empty_segmentation_does_not_crash(tmp_path):
     case["oracle_prob"] = np.zeros_like(case["oracle_prob"])
     res = run_pipeline(tmp_path, case=case, checkpoint="oracle", save_volumes=False)
     assert res["arteries"] == [] and res["warnings"]
+    viewer = json.loads((tmp_path / "stage6/viewer.json").read_text())
+    assert not viewer["meshes"]["arteries"] and not viewer["meshes"]["arteries_risk"]
+    assert res["reliability"]["verdict"] == "unreliable"
+    assert "No narrowing of 25%" not in (tmp_path / "report.html").read_text(encoding="utf-8")
+
+
+def test_gross_oversegmentation_stops_before_skeletonisation(tmp_path):
+    case = generate(seed=0, spacing=1.)
+    case["oracle_prob"] = np.ones_like(case["ct"])
+    res = run_pipeline(tmp_path, case=case, checkpoint="oracle", save_volumes=False)
+    assert not res["reliability"]["reportable"]
+    assert any(c["code"] == "excessive_segmentation" for c in res["reliability"]["checks"])
+    assert res["arteries"] == []
+
+
+@pytest.mark.parametrize("args", [
+    ["--input", "scan.nii.gz"],
+    ["--input", "scan.nii.gz", "--out", "old"],
+    ["--input", "scan.nii.gz", "--demo", "--out", "new"],
+    ["--input", "scan.nii.gz", "--checkpoint", "oracle", "--out", "new"],
+])
+def test_cli_rejects_ambiguous_or_unsafe_scan_destinations(args, monkeypatch, tmp_path):
+    from hridaymap import pipeline
+    monkeypatch.chdir(tmp_path)
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "report.html").write_text("previous case")
+    monkeypatch.setattr("sys.argv", ["hridaymap.pipeline", *args])
+    monkeypatch.setattr(pipeline, "run_pipeline", lambda *a, **kw: pytest.fail("started analysis"))
+    monkeypatch.setattr("hridaymap.phantom.synthetic_ct.generate", lambda *a, **kw: {})
+    with pytest.raises(SystemExit) as exc:
+        pipeline.main()
+    assert exc.value.code == 2
+    assert (old / "report.html").read_text() == "previous case"
+    assert not (tmp_path / "new").exists()
+
+
+def test_cli_demo_leaves_tracked_fixtures_alone(monkeypatch, tmp_path):
+    from hridaymap import pipeline
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["hridaymap.pipeline", "--demo"])
+    monkeypatch.setattr("hridaymap.phantom.synthetic_ct.generate", lambda *a, **kw: {})
+    outputs = []
+    monkeypatch.setattr(pipeline, "run_pipeline", lambda out, **kw: outputs.append(str(out)))
+    pipeline.main()
+    assert outputs == ["runs/demo"]
+
+
+def test_report_keeps_fractional_stenosis_and_branch_location(tmp_path):
+    from hridaymap.viz.report import render_report
+
+    branch = dict(name="D1", kind="side", parent="LAD", length_mm=25., label_conf=.9,
+                  label_method="synthetic")
+    lesion = dict(artery="D1", segment="D1", stenosis_pct=99.9, s_mm=9.5, band="ungraded",
+                  d_min_mm=.001, d_ref_mm=3., graded=False, at_bridged_gap=True)
+    report = dict(case={"id": "synthetic", "segmenter": "test"}, timing=[], total_seconds=1.,
+                  calibration={"aorta": {"mean": 400., "std": 5.}, "thresholds": thresholds(400.)},
+                  scan_flags=[], arteries=[branch], segments=[], lesions=[lesion])
+    render_report(report, tmp_path / "report.html", tmp_path)
+    html = (tmp_path / "report.html").read_text(encoding="utf-8")
+    assert "99.9% (ungraded)" in html and "100% (ungraded)" not in html
+    assert "9.5 mm from branch origin" in html and "not graded" in html

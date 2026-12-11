@@ -14,6 +14,11 @@ MMHG = 133.322
 
 
 def pressure_ratio(s_mm, diam_mm, lesions, pa_mmhg=93.0, q_ref_ml_s=2.5, d_ref_mm=3.5):
+    if (not np.isfinite(diam_mm).all() or np.any(np.asarray(diam_mm) <= 0)
+            or any(not np.isfinite(les[k]) or les[k] <= 0
+                   for les in lesions for k in ("d_min_mm", "d_ref_mm"))):
+        return {"ratio": None, "distal": None, "experimental": True,
+                "note": "not computed: the lumen or reference is missing"}
     s = np.asarray(s_mm) * 1e-3
     r = np.maximum(np.asarray(diam_mm) * 0.5e-3, 1e-4)
     d0 = float(np.median(diam_mm[: max(5, len(diam_mm) // 10)]))

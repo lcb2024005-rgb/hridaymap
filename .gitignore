@@ -20,3 +20,22 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.egg-info/
+
+# Local studies and generated reports, including filenames and derived images
+/results/
+*.dcm
+*.dicom
+*.mhd
+*.raw
+*.nhdr
+*.ima
+*.tar
+*.pth
+*.ckpt
+*.onnx
+.env
+.env.*
+!.env.example
+node_modules/
+build/
+dist/

@@ -58,6 +58,9 @@ def _plaque_result(p):
 def _risk_section(risk):
     if not risk:
         return ""
+    if not risk.get("reportable", True):
+        return (f'<h2>Research markers withheld</h2><div class="card">'
+                f'<b>CAD-RADS not reportable</b><p>{_e(risk["summary"])}</p></div>')
     rows = "".join(
         f"<tr><td>{_e(m['name'])}</td><td>{_e(m['display'])}"
         f"{'<div class=muted>' + _e(m['note']) + '</div>' if m.get('note') else ''}</td>"
@@ -66,7 +69,7 @@ def _risk_section(risk):
         f"<td class='muted'>{_e(m['source'])}</td></tr>" for m in risk["markers"])
     plaque_rows = "".join(
         f"<tr><td><b>{_e(p['segment'])}</b> <span class='muted'>{p['s0']:.0f}-{p['s1']:.0f} mm</span></td>"
-        f"<td>{p['stenosis_pct']:.0f}%</td><td>{_tick(p['features']['low_attenuation'])}</td>"
+        f"<td>{p['stenosis_pct']:.1f}%</td><td>{_tick(p['features']['low_attenuation'])}</td>"
         f"<td>{_tick(p['features']['positive_remodelling'])}"
         f"{' <span class=muted>(' + format(p['remodelling_index'], '.2f') + ')</span>' if p.get('remodelling_index') else ''}</td>"
         f"<td>{_tick(p['features']['spotty_calcium'])}</td>"
@@ -76,8 +79,6 @@ def _risk_section(risk):
     scores = (f"SIS {risk['sis']}, SSS {risk['sss']}, Leiden score {risk['leiden']:.1f}, total plaque "
               f"{b['total_plaque_mm3']:.0f} mm&sup3;, percent atheroma volume {b['percent_atheroma_volume']:.1f}% "
               f"(coronary dominance assumed {_e(risk['dominance_assumed'])})")
-    if not risk.get("reportable", True):
-        scores = f"Unverified values, for checking only: CAD-RADS {_e(risk['unverified']['cadrads'])}; {scores}"
     excluded = b.get("excluded_plaque_mm3", 0)
     if excluded:
         scores += f". {excluded:.0f} mm&sup3; in non-diagnostic segments is listed but not scored"
@@ -101,37 +102,41 @@ def render_report(results, out_path, image_dir):
     for seg in r["segments"]:
         pq = seg.get("plaque") or {}
         sev = seg["max_stenosis_pct"]
-        cls = "bad" if sev >= 50 and not seg.get("nondiagnostic") else ""
+        cls = "bad" if not seg.get("nondiagnostic") and sev >= 50 else ""
         flags = "<br>".join(f"<span class='flag'>{_e(f['message'])}</span>" for f in seg["flags"]) or \
             "<span class='muted'>none</span>"
         rows.append(f"<tr><td><b>{_e(seg['name'])}</b></td><td>{seg['length_mm']:.0f}</td>"
                     + (f"<td class='muted'>non-diagnostic</td><td>-</td>" if seg.get("nondiagnostic") else
-                       f"<td class='{cls}'>{sev:.0f}%</td><td>{_e(seg['band'])}</td>")
+                       f"<td class='{cls}'>{sev:.1f}%</td><td>{_e(seg['band'])}</td>")
                     + f"<td>{pq.get('low_attenuation', 0):.1f}</td><td>{pq.get('noncalcified', 0):.1f}</td>"
                     f"<td>{pq.get('calcified', 0):.1f}</td><td>{flags}</td></tr>")
+    side_branches = {a["name"] for a in r["arteries"] if a["kind"] == "side"}
     lesion_cards = []
     for les in r["lesions"]:
         if les["stenosis_pct"] < 25:
             continue
         src = _img(Path(image_dir) / les["snapshot"]) if les.get("snapshot") else ""
         img = f"<img src='{src}' alt='Straightened view of the narrowing'>" if src else ""
+        origin = "branch origin" if les["artery"] in side_branches else "ostium"
         lesion_cards.append(
             f"<div class='lesion'>{img}"
-            f"<div><b>{_e(les['segment'])}</b> &middot; {les['s_mm']:.0f} mm from ostium</div>"
-            f"<div class='{'bad' if les['stenosis_pct'] >= 50 else ''}'>{les['stenosis_pct']:.0f}% "
+            f"<div><b>{_e(les['segment'])}</b> &middot; {les['s_mm']:.1f} mm from {origin}</div>"
+            f"<div class='{'bad' if les.get('graded', True) and les['stenosis_pct'] >= 50 else ''}'>{les['stenosis_pct']:.1f}% "
             f"({_e(les['band'])})</div><div class='muted'>min {les['d_min_mm']:.2f} mm / ref "
             f"{les['d_ref_mm']:.2f} mm</div>"
             + ("<div class='flag'>On a bridged gap: may be an artefact</div>" if les.get("at_bridged_gap") else "")
             + ("" if les.get("graded", True) else
-               "<div class='flag'>Reference on one side only: not graded</div>")
+               f"<div class='flag'>{_e(les.get('ungraded_reason') or 'Reference on one side only')}: not graded</div>")
             + "</div>")
     arteries = []
     for a in r["arteries"]:
         worst = a.get("worst")
         flow = a.get("flow") or {}
+        worst_text = (f"{worst['stenosis_pct']:.1f}%" if worst else
+                      "Not assessable" if a.get("incomplete") else "0%")
         arteries.append(
             f"<tr><td><b>{_e(a['name'])}</b>{' <span class=muted>(' + _e(a['parent']) + ')</span>' if a['parent'] else ''}</td>"
-            f"<td>{a['length_mm']:.0f}</td><td>{(worst or {}).get('stenosis_pct', 0):.0f}%</td>"
+            f"<td>{a['length_mm']:.0f}</td><td>{worst_text}</td>"
             f"<td>{a['label_conf']:.2f} <span class='muted'>{_e(a['label_method'])}</span></td>"
             f"<td>{_e(flow.get('distal') if flow.get('distal') is not None else (flow.get('note') or '-'))}</td></tr>")
     scan_flags = "".join(f"<li class='flag'>{_e(f['message'])}</li>" for f in r["scan_flags"]) or \
@@ -152,6 +157,9 @@ def render_report(results, out_path, image_dir):
                 "<th>True %</th><th>Measured %</th><th>Plaque</th></tr>" + "".join(
                     f"<tr><td>{_e(t['vessel'])}</td><td>{t['pct']:.0f}%</td><td>{t.get('measured_pct', '-')}"
                     f"</td><td>{_e(t['plaque'])}</td></tr>" for t in r["truth_lesions"]) + "</table></div>"
+    no_lesions = ("No narrowing of 25% or more found." if rel.get("reportable", True)
+                  and not any(s.get("nondiagnostic") for s in r["segments"])
+                  else "No qualifying snapshots. Incomplete measurements cannot exclude narrowing.")
     risk_html = _risk_section(r.get("risk"))
     th = cal["thresholds"]
     doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -169,7 +177,7 @@ def render_report(results, out_path, image_dir):
 <th>Band</th><th>LAP mm&sup3;</th><th>Non-calc mm&sup3;</th><th>Calc mm&sup3;</th><th>Flags</th></tr>
 {''.join(rows)}</table></div>
 <h2>Narrowings (straightened artery views)</h2><div class="lesions">{''.join(lesion_cards) or
-'<span class=muted>No narrowing of 25% or more found.</span>'}</div>
+'<span class=muted>' + no_lesions + '</span>'}</div>
 {truth}
 <h2>Scan checks</h2><div class="card"><ul>{scan_flags}</ul>
 <div class="muted">Aortic blood pool {cal['aorta']['mean']:.0f} &plusmn; {cal['aorta']['std']:.0f} HU.

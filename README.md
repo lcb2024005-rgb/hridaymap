@@ -1,15 +1,12 @@
 # HridayMap
 
-An AI 3D coronary artery map from a heart CT scan (CT coronary angiogram). HridayMap segments
-the coronary arteries, builds an anatomy-labelled vessel tree, measures % narrowing below voxel
-size, classifies plaque with scan-calibrated thresholds, and shows a browser workstation where a
-rotating 3D map is linked to straightened-artery (CPR) and cross-section views, with a warning
-wherever the system is unsure.
+HridayMap is a research workstation for coronary CT angiograms. It traces a labelled
+vessel tree, links a 3D map to straightened and cross-sectional images, and reports
+experimental narrowing and plaque measurements alongside quality checks.
 
-> **Research prototype - not for diagnosis or treatment decisions.** Clinical use in India would
-> need clinical validation and CDSCO approval as software as a medical device.
+> **For research and education only. Do not use for diagnosis, prognosis or treatment decisions.**
 
-Implements `HridayMap_Project_Plan_v1.1.docx` (in this folder).
+See the [revised project plan](HridayMap_Project_Plan_v1.2.docx) for scope, evaluation and limitations.
 
 ## Pipeline
 
@@ -26,40 +23,70 @@ Implements `HridayMap_Project_Plan_v1.1.docx` (in this folder).
  results/<case>/  stage1 … stage6, results.json, report.html
 ```
 
-Every stage writes to disk (`stage1/` … `stage6/`) so each can be checked on its own.
+The CLI writes per-stage inspection files. The web worker skips volume exports.
+A pipeline run starts from the input image and has no stage-resume mode.
+For a scan, supply --out with a new or empty private directory outside version control
+and synchronised folders. CLI results can include the source filename and image volumes.
+The demo defaults to runs/demo and leaves the reference fixtures in results/ unchanged.
 
 ## Quick start
 
 ```bash
-python -m venv .venv && .venv\Scripts\activate          # Windows
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1                      # Windows PowerShell
 pip install torch --index-url https://download.pytorch.org/whl/cpu    # training runs on Kaggle: see kaggle/README.md
 pip install -r requirements.txt
-pytest                                                   # 59 tests, ~10 min on CPU
+python -m pytest -q
 ```
 
 Run the whole pipeline on a synthetic heart CT (no data needed):
 
 ```bash
-python -m hridaymap.pipeline --demo --out results/demo
-python -m hridaymap.pipeline --demo --checkpoint oracle --out results/demo_oracle   # perfect segmenter
+python -m hridaymap.pipeline --demo --out runs/demo
+python -m hridaymap.pipeline --demo --checkpoint oracle --out runs/demo_oracle   # synthetic reference
 ```
 
-Start the workstation, then open http://localhost:8000 and press **Run synthetic demo**:
+Start the workstation, then open http://127.0.0.1:8000 and press **Run synthetic demo**:
 
 ```bash
-uvicorn hridaymap.web.app:app --port 8000
+python -m uvicorn hridaymap.web.app:app --host 127.0.0.1 --port 8000
 ```
 
 Click a red hotspot or any vessel in the 3D map and the CPR jumps to that point. Clicking on the
 CPR (or pressing ↑/↓, Shift for 10 steps) moves along the artery. Set `HRIDAYMAP_CHECKPOINT` to a
 trained model to use it for uploads.
 
-## Heart-attack risk markers
+### Local workstation boundaries
 
-Beyond narrowing, HridayMap reports the CCTA features that outcome studies have linked to future
-heart attack or cardiac death. **These are markers, not a prediction.** They mark higher risk in groups
-of patients, and no public CCTA dataset has the outcome labels needed to train or validate a
-per-patient prediction.
+- Use one server process on loopback. The session cookie scopes job listings, status, files and
+  WebSocket access. Users with local disk access can still see derived images. This prototype
+  does not provide accounts, encrypted storage or automatic recovery after restart.
+- Upload one self-contained .nii, .nii.gz, .mha or .nrrd volume up to 512 MiB. The input and
+  planned resampled grids must each fit 160 million voxels. Use the CLI for a single DICOM
+  series folder. Only use trusted, de-identified research inputs.
+- Real uploads require TotalSegmentator. The CLI also accepts --masks. A trained U-Net
+  requires a trusted best.pt file. Without a checkpoint, the demo and uploads use an intensity
+  baseline. The oracle is specific to synthetic cases.
+- The worker deletes the uploaded input after processing, including on failure. Reports,
+  derived images and meshes remain in runs/web_jobs. A crash can leave partial files. Set
+  HRIDAYMAP_JOBS to a private local directory outside synchronised folders before using
+  research scans. Remove unneeded job folders after stopping the server.
+- Four analyses may be queued or running, with one processing at a time. After a lost
+  WebSocket the page polls HTTP. If 3D rendering fails, use the artery table and 2D views.
+- Three.js 0.160.0 is bundled locally with its MIT licence. The optional browser regression
+  requires Chrome and Node with Playwright installed. Run node tests/workstation.cjs from
+  the repository root. To rebuild the viewer library, install three@0.160.0 and esbuild@0.25.12
+  locally, then run the following command and retain the accompanying licence.
+
+~~~bash
+npx esbuild tools/viewer-entry.js --bundle --minify --format=esm --legal-comments=inline --outfile=hridaymap/web/static/viewer-lib.js
+~~~
+
+## Experimental research markers
+
+The cutoffs below are study-specific approximations. They cannot predict an individual event.
+The implementation uses simplified segment boundaries and branch assignments. It has not
+been validated as a clinical reporting system.
 
 | Marker | Rule used here | Source |
 |---|---|---|
@@ -71,12 +98,11 @@ per-patient prediction.
 | SIS, SSS, Leiden score | per SCCT segment; Leiden weights 1.1/1.2/1.3 (composition) x Leaman location x 1.4/1.0 (stenosis), right dominance assumed | Min 2014; van Rosendael JACC CV Imaging 2019 |
 
 The workstation's **Plaque risk** view colours the tree (grey: no plaque, amber: plaque, purple:
-high-risk plaque) and draws the pericoronary fat region (red where it looks inflamed). Clicking a
+high-risk plaque) and draws the pericoronary fat region (red above the configured cutoff, grey when unassessable). Clicking a
 plaque lists its features; the side panel shows the CAD-RADS string and every marker with its
 threshold and source.
 
-On the synthetic heart, the planted high-risk LAD plaque is found with all three features in any
-orientation. The ordinary plaques are not flagged, inflamed vs healthy RCA fat reads -66 vs -90 HU,
+The synthetic tests check the planted LAD plaque in two orientations. The ordinary plaques are not flagged, inflamed vs healthy RCA fat reads -66 vs -90 HU,
 and healthy hearts come out CAD-RADS 0 with no markers present (`tests/test_risk.py`).
 
 ## Working with the real data (weeks 1-3)
@@ -92,19 +118,37 @@ python -m hridaymap.data.report --processed data/imagecas --out results/data_rep
 
 # week 2: baseline U-Net (96³ patches, Dice+CE, AMP, batch 2)
 python -m hridaymap.seg.train --processed data/imagecas --out runs/unet
-# week 3: residual U-Net + clDice, then the external ASOCA test and fine-tuning
+# Prepare one frozen, patient-disjoint split among the labelled ASOCA cases.
+python -m hridaymap.data.preprocess --dataset asoca --root D:/ASOCA-labelled --out data/asoca \
+       --split-file asoca_split.csv
+# week 3: residual U-Net + clDice, then external scoring and optional adaptation
 python -m hridaymap.seg.train --processed data/imagecas --out runs/resunet --arch resunet --cldice 0.3
 python -m hridaymap.seg.infer --checkpoint runs/resunet/best.pt --processed data/asoca --split test
-python -m hridaymap.seg.train --processed data/asoca --init runs/resunet/best.pt --out runs/asoca_ft
+python -m hridaymap.seg.train --processed data/asoca --arch resunet --init runs/resunet/best.pt --out runs/asoca_ft
 
 # any scan, end to end
-python -m hridaymap.pipeline --input scan.nii.gz --checkpoint runs/resunet/best.pt --out results/case1
+python -m hridaymap.pipeline --input scan.nii.gz --checkpoint runs/resunet/best.pt --out D:/private/case1
 ```
 
 No real data yet? `python -m hridaymap.phantom.make_dataset --n 6 --out data/synthetic` writes
 synthetic cases in the same layout, so `train.py` / `infer.py` can be exercised first.
 
-## Results so far (synthetic only)
+### Evaluation and retries
+
+Use the official ImageCAS split for the chosen fold. Keep all parts on the same manifest.
+For ASOCA, separate annotated cases from unlabelled challenge images. Adapt and tune on
+designated train and validation cases only. Select cleanup settings on validation data
+and reserve the test set for a frozen comparison. Record exclusions and failed cases.
+
+Write packed parts to fresh directories and pass earlier parts via --done-from. Training needs
+both train and validation data. Changing split membership or worker count invalidates a resume.
+Checkpoints from before the split-aware resume key require a new run or an explicit warm start
+from best.pt. Only resume a last.pt you trust, as it contains Python state.
+For evaluation, use a separate output directory per experiment. Resume checks the checkpoint
+digest, case IDs, configuration and TTA setting. Recompute older metrics without a matching
+manifest. Turning on --sweep during a resume fills missing cleanup rows.
+
+## Historical synthetic results
 
 **Phantom (week 5):** known 50% narrowing, 0.4 mm voxels, scanner-like blur, 12 random orientations
 (`python -m hridaymap.phantom.evaluate --n 12`):
@@ -140,8 +184,8 @@ laptop CPU the U-Net alone is estimated at 7-8 minutes per scan (0.25 s per 96³
 | Week | Status here |
 |---|---|
 | 0 Setup | Repo layout as in Appendix C, environment, tests. **To do:** request ImageCAS / ASOCA / TotalSegmentator licence; run the `smoke` mode of the Kaggle notebook. The laptop has no NVIDIA GPU, so training runs on Kaggle. |
-| 1 Data pipeline | Loaders (ImageCAS, ASOCA, DICOM/NIfTI/NRRD), resampling, TotalSegmentator wrapper, crop, data report. Untested on real scans. |
-| 2-3 Segmentation | MONAI U-Net / residual U-Net, Dice+CE, soft clDice, AMP, pos/neg patch sampling, sliding window, flip TTA + disagreement map, Dice/HD95/clDice/fragments. Smoke-trained on synthetic data only: **no trained weights yet**. |
+| 1 Data pipeline | Loaders (ImageCAS, ASOCA, DICOM/NIfTI/NRRD), resampling, TotalSegmentator wrapper, crop, data report. Full external evaluation pending. |
+| 2-3 Segmentation | MONAI U-Net / residual U-Net, Dice+CE, soft clDice, AMP, pos/neg patch sampling, sliding window, flip TTA + disagreement map, Dice/HD95/clDice/fragments. No validated checkpoint is distributed with the project. |
 | 4 Vessel tree | Done and tested (rotation-robust labels, long-axis fallback, label confidence, gap bridging). ASOCA centreline comparison pending data. |
 | 5 Narrowing | Done: phantom, naive vs upgraded, CPR + cross-sections, CAD-RADS-style bands. Manual ASOCA checks pending. |
 | 6 Plaque | Done: calibrated + fixed thresholds side by side, poor-contrast and contrast-gradient flags. ASOCA calcium-score correlation pending. |
@@ -157,6 +201,12 @@ and how much of the tree is non-diagnostic. An unreliable result keeps its numbe
 withholds CAD-RADS and the risk markers. On real ImageCAS scans, 12 of 12 expert-label runs came out
 usable and 3 of 3 runs of a weak trial model (Dice 0.35) came out unreliable.
 
+An engineering guard skips tree construction when the retained foreground exceeds 48,000 mm³.
+This configurable resource limit has no clinical interpretation. Unknown voltage, incomplete
+coverage or an affected measurement interval prevents fat-threshold interpretation.
+The synthetic generator explicitly uses a 120 kVp reference. A verdict of usable only means
+that internal checks passed. It does not certify accuracy.
+
 ## Known limitations
 
 - **High-risk plaque and plaque volumes are not validated on real scans.** With expert artery labels on
@@ -165,13 +215,13 @@ usable and 3 of 3 runs of a weak trial model (Dice 0.35) came out unreliable.
   has calcium scores only). High-risk plaque is therefore shown as experimental and left out of the
   CAD-RADS line; plaque volume, LAP burden and the Leiden score depend on the same plaque detection and
   are equally unvalidated.
-- Narrowing precision is limited by the scanner's own blur (~0.5 mm), not by this method.
-- Plaque wall region = where healthy lumen should be; outward (positively remodelled) plaque is missed.
+- A fine grid cannot remove scanner blur, segmentation error or reference-fit uncertainty.
+- Wall estimates use the reference radius and extend to measured bulges where possible. The outer boundary remains uncertain.
 - Fixed vs calibrated calcium threshold is a genuine trade-off. Calibration stops bright lumen-edge
   voxels being called calcium. But the synthetic data (calcium a fixed 900 HU) shows it can
-  under-call calcium when the dye is very bright. The plan settles this on ASOCA calcium scores in week 6.
+  under-call calcium when the dye is very bright. Calcium-score association is exploratory and cannot establish plaque accuracy.
 - A narrowing that breaks the segmentation shows up as a bridged gap. It is measured, but flagged as
-  possibly an artefact, and kept out of the flow estimate.
+  possibly an artefact. Affected segments are excluded from grading and the incomplete artery has no flow estimate.
 - The 1D flow ratio is experimental: no public pressure-wire data exists to validate it.
 - Risk markers follow published definitions, but the cut-offs were derived with other software
   (e.g. CRISP-CT's proprietary fat weighting). Values here approximate them and are not
@@ -197,6 +247,6 @@ hridaymap/
   web/       FastAPI app + three.js workstation
   pipeline.py  the six stages
 kaggle/      notebook and instructions for training on a free cloud GPU
-tests/       59 tests (geometry, phantom, tree, pipeline, risk markers, segmentation, training, web)
+tests/       regression tests (geometry, phantom, tree, pipeline, risk markers, segmentation, training, web)
 results/     phantom table and demo outputs
 ```

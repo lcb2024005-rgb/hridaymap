@@ -1,7 +1,7 @@
 """The six-stage pipeline. Each stage writes its output to disk so it can be checked alone.
 
-    python -m hridaymap.pipeline --demo --out results/demo
-    python -m hridaymap.pipeline --input scan.nii.gz --checkpoint runs/unet/best.pt --out results/case1
+    python -m hridaymap.pipeline --demo --out runs/demo
+    python -m hridaymap.pipeline --input scan.nii.gz --checkpoint runs/unet/best.pt --out /private/case1
 """
 import argparse
 import contextlib
@@ -20,7 +20,7 @@ from .measure.calibration import (aortic_blood_pool, contrast_checks, proximal_l
                                   thresholds)
 from .measure.cpr import cpr_from_planes, save_cpr_png
 from .measure.flags import CHECK, segment_flags
-from .measure.plausibility import (MAINS, descendants, lumen_checks, model_checks, tree_checks,
+from .measure.plausibility import (check, descendants, lumen_checks, model_checks, tree_checks,
                                    verdict)
 from .measure.flow_1d import pressure_ratio
 from .measure.plaque import analyse_plaque, per_artery_totals
@@ -28,7 +28,7 @@ from .measure.risk import find_plaques, outer_profile, pericoronary_fat
 from .measure.risk import summarise as summarise_risk
 from .measure.risk import withhold
 from .measure.sampling import sample_planes
-from .measure.stenosis import analyse_profile, cadrads, soft_profile, worst_lesion
+from .measure.stenosis import analyse_profile, cadrads, reported_pct, soft_profile, worst_lesion
 from .seg.baseline import intensity_probability, keep_aorta_connected
 from .tree.build import build_tree, tree_to_json
 from .viz.mesh import artery_mesh, export_glb, mask_mesh, risk_colour
@@ -97,11 +97,19 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             case = preprocess_case(input_path, masks_dir=masks_dir, cfg=cfg)
             kvp = kvp if kvp is not None else read_kvp(input_path)
         ct, sp, masks = case["ct"], tuple(case["spacing"]), case["masks"]
+        if kvp is None:
+            kvp = case.get("kvp")
+        ref = case.get("reference")
+        if not all(k in masks and masks[k].shape == ct.shape and masks[k].any()
+                   for k in ("heart", "aorta")):
+            raise ValueError("Nonempty heart and aorta masks on the CT grid are required")
         blood = aortic_blood_pool(ct, masks["aorta"], sp, cfg)
+        if not np.isfinite(blood["mean"]) or blood["mean"] <= 0:
+            raise ValueError("No usable aortic blood pool for contrast calibration")
         if save_volumes:
-            save_volume(out / "stage1/ct.nii.gz", ct, sp)
+            save_volume(out / "stage1/ct.nii.gz", ct, sp, ref)
             for k, v in masks.items():
-                save_volume(out / f"stage1/{k}.nii.gz", v, sp)
+                save_volume(out / f"stage1/{k}.nii.gz", v, sp, ref)
         st["message"] = (f"Heart volume {ct.shape[0]}x{ct.shape[1]}x{ct.shape[2]} at "
                          f"{sp[0]:.2f} mm, aorta {blood['mean']:.0f} HU, "
                          f"chambers {'found' if has_chambers(masks) else 'missing (fallback labels)'}")
@@ -109,13 +117,17 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     # ---------------- 2. segment arteries ----------------
     with stage(1) as st:
         if checkpoint == "oracle":
+            if "oracle_prob" not in case:
+                raise ValueError("The oracle segmenter requires a synthetic case")
             prob, dis = case["oracle_prob"], np.zeros_like(case["oracle_prob"])
             segmenter = "oracle (blurred synthetic truth, for testing measurement)"
             model_info = None
         elif checkpoint:
-            from .seg.infer import checkpoint_info, load_checkpoint, predict_probability
-            prob, dis = predict_probability(load_checkpoint(checkpoint), ct, cfg)
-            model_info = checkpoint_info(checkpoint)
+            from .seg.infer import load_checkpoint, predict_probability
+            model = load_checkpoint(checkpoint)
+            model_info = model.checkpoint_info
+            prob, dis = predict_probability(model, ct, cfg)
+            del model
             dice = model_info["val_dice"]
             segmenter = f"3D U-Net ({Path(checkpoint).name}, flip TTA, validation Dice " \
                         f"{'unknown' if dice is None else format(dice, '.2f')})"
@@ -124,17 +136,26 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             dis = np.zeros_like(prob)
             segmenter = "intensity baseline (no trained weights)"
             model_info = {"kind": "baseline"}
+        if (prob.shape != ct.shape or dis.shape != ct.shape or not np.isfinite(prob).all()
+                or not np.isfinite(dis).all() or prob.min() < 0 or prob.max() > 1):
+            raise ValueError("Invalid segmentation probability or disagreement map")
         prob, keep = keep_aorta_connected(prob, sp, masks["aorta"], cfg)
         if save_volumes:
-            save_volume(out / "stage2/prob.nii.gz", prob, sp)
-            save_volume(out / "stage2/disagreement.nii.gz", dis, sp)
-            save_volume(out / "stage2/mask.nii.gz", keep, sp)
+            save_volume(out / "stage2/prob.nii.gz", prob, sp, ref)
+            save_volume(out / "stage2/disagreement.nii.gz", dis, sp, ref)
+            save_volume(out / "stage2/mask.nii.gz", keep, sp, ref)
         vol = keep.sum() * np.prod(sp)
         st["message"] = f"{segmenter}: {vol:.0f} mm3 of artery"
 
     # ---------------- 3. vessel tree ----------------
     with stage(2) as st:
-        tree = build_tree(keep, sp, masks, cfg)
+        resource_checks = []
+        if vol > cfg.max_tree_volume_mm3:
+            message = f"Segmentation covers {vol:.0f} mm3. Tree processing skipped to limit memory use."
+            resource_checks.append(check("hard", "excessive_segmentation", message))
+            tree = {"arteries": [], "bridges": [], "warnings": []}
+        else:
+            tree = build_tree(keep, sp, masks, cfg)
         tree_to_json(tree, out / "stage3/tree.json")
         names = [a["name"] for a in tree["arteries"]]
         st["message"] = f"{len(names)} branches labelled: {', '.join(names) or 'none'}"
@@ -195,8 +216,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                          "outer": outer, "start_mm": start})
             by_name[a["name"]] = arts[-1]
             lesions += a_les
-        st["message"] = (f"{len(lesions)} narrowing(s); worst "
-                         f"{max([l['stenosis_pct'] for l in lesions], default=0):.0f}%")
+        st["message"] = f"Candidate narrowings: {len(lesions)}. Quality checks pending."
 
     # ---------------- 5. plaque and risk markers ----------------
     with stage(4) as st:
@@ -217,15 +237,14 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
         plaque = analyse_plaque(ct, keep, sp, plaque_in, {a["name"]: thr for a in arts}, masks, cfg)
         plaque_fixed = analyse_plaque(ct, keep, sp, plaque_in, {a["name"]: thr_fixed for a in arts},
                                       masks, cfg)
-        save_volume(out / "stage5/plaque_labels.nii.gz", plaque["labels"], sp)
+        if save_volumes:
+            save_volume(out / "stage5/plaque_labels.nii.gz", plaque["labels"], sp, ref)
         seg_to_art = {name: a["name"] for a in arts for name, _, _ in a["segments"] if name != "LM"}
         seg_to_art["LM"] = "LM"
         totals = per_artery_totals(plaque["segments"], seg_to_art)
         (out / "stage5/plaque.json").write_text(json.dumps(
             {"thresholds": thr, "fixed_thresholds": thr_fixed, "segments": plaque["segments"],
              "segments_fixed": plaque_fixed["segments"], "per_artery": totals}, indent=1))
-        ca = sum(v["calcified"] for v in plaque["segments"].values())
-        nc = sum(v["noncalcified"] + v["low_attenuation"] for v in plaque["segments"].values())
 
         # risk markers: plaques one by one, vessel volume, pericoronary fat
         vox = plaque["voxels"]
@@ -249,9 +268,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                 s0 = 10.0 if a["name"] == "RCA" else a["lm_mm"]      # CRISP-CT segments
                 pcat[a["name"]] = pericoronary_fat(ct, sp, a["points"], a["tangents"], a["s"],
                                                    a["d_fat_boundary"], s0, s0 + 40.0, kvp)
-        hrp = sum(p["high_risk"] for p in plaques)
-        st["message"] = (f"plaque: {nc:.0f} mm3 non-calcified, {ca:.0f} mm3 calcified; "
-                         f"{len(plaques)} plaque(s), {hrp} high-risk")
+        st["message"] = f"{len(plaques)} candidate plaque(s). Checking reliability."
 
     # ---------------- 6. present ----------------
     with stage(5) as st:
@@ -260,7 +277,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             for name, s0, s1 in a["segments"]:
                 if name == "LM" and a["name"] != "LAD":
                     continue
-                sel = (a["s"] >= s0) & (a["s"] <= s1)
+                sel = a["segment_arr"] == name
                 les_here = [l for l in a["lesions"] if l["segment"] == name]
                 # a narrowing with a reference on one side only is shown, not graded
                 pct = max([l["stenosis_pct"] for l in les_here if l["graded"]], default=0.0)
@@ -276,17 +293,18 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                 row["flags"] = segment_flags(row, a, row["plaque"], scan_flags, art_flags, cfg)
                 if ungraded is not None and ungraded >= 25:
                     row["flags"].append({"kind": "one_sided_reference", "check": CHECK,
-                                         "message": f"{ungraded:.0f}% narrowing with a healthy reference on one "
+                                         "message": f"{ungraded:.1f}% narrowing with a healthy reference on one "
                                                     "side only (vessel end or branch origin): not graded"})
                 seg_rows.append(row)
 
         # is the whole result believable? (impossible trees, arteries outside contrast,
         # a model below target) - decides whether CAD-RADS and the markers are shown
-        checks = tree_checks(arts, len(tree["bridges"]), float(keep.sum() * np.prod(sp))) + lumen \
+        checks = resource_checks + tree_checks(arts, len(tree["bridges"]), float(vol)) + lumen \
             + model_checks(model_info)
         lost = descendants(arts, {n for c in checks if c["level"] == "artery" for n in c["arteries"]})
         nondiagnostic = sorted({l["segment"] for l in lesions if l["at_bridged_gap"]}
-                               | {r["name"] for r in seg_rows if r["artery"] in lost}
+                               | {r["name"] for r in seg_rows if r["artery"] in lost
+                                  or any(f["kind"] == "bridged_gap" for f in r["flags"])}
                                | {r["name"] for r in seg_rows if (r["ungraded_max_pct"] or 0) >= 50}
                                | {c["arteries"][0] for c in checks if c["code"] == "missing_main"})
         analysed = sum(r["length_mm"] for r in seg_rows)
@@ -294,13 +312,32 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                               analysed)
         for r in seg_rows:
             r["nondiagnostic"] = r["name"] in nondiagnostic
+            if r["nondiagnostic"]:
+                # The reliability checks can invalidate earlier provisional grades.
+                r["ungraded_max_pct"] = max((l["stenosis_pct"] for l in lesions
+                                             if l["segment"] == r["name"]), default=None)
+                r.update(max_stenosis_pct=None, band=None, cadrads=None)
+        for les in lesions:
+            if les["segment"] in nondiagnostic:
+                les["graded"] = False
+                les["ungraded_reason"] = "non-diagnostic segment"
+            if not les["graded"]:
+                les.update(band="ungraded", cadrads=None)
+        for a in arts:
+            invalid = [r for r in seg_rows if r["artery"] == a["name"] and r["nondiagnostic"]]
+            a["incomplete"] = bool(invalid)
+            if invalid or not reliability["reportable"]:
+                a["flow"] = None
+            fat = pcat.get(a["name"])
+            if fat and any(r["s0"] < fat["s1"] and r["s1"] > fat["s0"] for r in invalid):
+                fat.update(reliable=False, kvp_note="non-diagnostic segment in sampled interval")
         risk = summarise_risk(seg_rows, plaques, plaque["segments"], vessel_by_segment, pcat,
                               nondiagnostic)
         if not reliability["reportable"]:
             risk = withhold(risk, reliability["reasons"])
             for p in plaques:
                 p["scored"], p["unscored_reason"] = False, "result unreliable"
-        (out / "stage5/risk.json").write_text(json.dumps(risk, indent=1, default=_json_default))
+        (out / "stage5/risk.json").write_text(json.dumps(risk, indent=1, default=_json_default, allow_nan=False))
 
         # 3D meshes for the workstation: coloured by narrowing, and by plaque risk
         # the left main is coloured from the LAD path only (the LCX path repeats it)
@@ -321,7 +358,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             art_rows.append({"name": a["name"], "kind": a["kind"], "side": a["side"],
                              "parent": a["parent"], "label_conf": a["label_conf"],
                              "label_method": a["label_method"], "length_mm": a["length_mm"],
-                             "lm_mm": a["lm_mm"], "worst": w, "n_lesions": len(a["lesions"]),
+                             "lm_mm": a["lm_mm"], "incomplete": a["incomplete"], "worst": w, "n_lesions": len(a["lesions"]),
                              "plaque_total": totals.get(a["name"]),
                              "proximal_lumen_hu": proximal.get(a["name"]),
                              "flow": None if a["flow"] is None else
@@ -332,11 +369,13 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
             "name": a["name"], "kind": a["kind"], "parent": a["parent"],
             "points_xyz": np.round(a["points"][:, ::-1], 2).tolist(),
             "s": np.round(a["s"], 2).tolist(), "diam": np.round(a["diam"], 3).tolist(),
-            "ref": np.round(a["ref"], 3).tolist(), "pct": np.round(a["pct_point"] * 100, 1).tolist(),
+            "ref": np.round(a["ref"], 3).tolist(), "pct": [reported_pct(p) for p in a["pct_point"]],
+            "segment_at": a["segment_arr"].tolist(),
             "segments": [{"name": n, "s0": s0, "s1": s1} for n, s0, s1 in a["segments"]],
             "lesions": [{k: l[k] for k in ("min_idx", "s_mm", "stenosis_pct", "band", "segment",
                                            "position_xyz", "d_min_mm", "d_ref_mm", "at_bridged_gap",
                                            "graded", "reference_sides")}
+                        | {"ungraded_reason": l.get("ungraded_reason")}
                         for l in a["lesions"]],
             "cpr": {"file": f"stage4/cpr_{a['name']}.png", **a["cpr_meta"], "row_mm": cfg.step_mm},
             "n_xsec": int(len(a["s"])), "xsec_mm": cfg.plane_half_mm * 2,
@@ -345,19 +384,21 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
                                            "n_features", "features", "composition", "segment")}
                         | {"remodelling_index": p.get("remodelling_index"), "scored": p.get("scored", True),
                            "unscored_reason": p.get("unscored_reason")} for p in a["plaques"]],
-        } for a in arts], "meshes": {"arteries": "stage6/arteries.glb", "aorta": "stage6/aorta.glb",
+        } for a in arts], "meshes": {"arteries": "stage6/arteries.glb" if len(all_pts) else None, "aorta": "stage6/aorta.glb",
                                     "heart": "stage6/heart.glb",
-                                    "arteries_risk": "stage6/arteries_risk.glb"},
+                                    "arteries_risk": "stage6/arteries_risk.glb" if len(all_pts) and reliability["reportable"] else None},
             "risk": {"disclaimer": risk["disclaimer"], "cadrads": risk["cadrads"],
                      "summary": risk["summary"], "markers": risk["markers"],
                      "sleeves": _pcat_sleeves(arts, pcat) if risk["reportable"] else []},
             "reliability": reliability}
-        (out / "stage6/viewer.json").write_text(json.dumps(viewer, default=_json_default))
+        (out / "stage6/viewer.json").write_text(json.dumps(viewer, default=_json_default, allow_nan=False))
         st["message"] = f"3D map, straightened views and report ready; CAD-RADS {risk['cadrads']}"
 
     results = {
         "disclaimer": DISCLAIMER,
-        "case": {"id": case_id or Path(str(input_path or "synthetic")).name, "segmenter": segmenter,
+        "case": {"origin_xyz": list(ref.GetOrigin()) if ref is not None else [0, 0, 0],
+                 "direction_xyz": list(ref.GetDirection()) if ref is not None else np.eye(3).ravel().tolist(),
+                 "id": case_id or Path(str(input_path or "synthetic")).name, "segmenter": segmenter,
                  "model": model_info, "spacing": list(sp), "shape": list(ct.shape),
                  "chambers": has_chambers(masks)},
         "reliability": reliability,
@@ -373,7 +414,7 @@ def run_pipeline(out_dir, input_path=None, case=None, masks_dir=None, checkpoint
     }
     if case.get("truth"):
         results["truth_lesions"] = _match_truth(case["truth"]["lesions"], lesions)
-    (out / "results.json").write_text(json.dumps(results, indent=1, default=_json_default))
+    (out / "results.json").write_text(json.dumps(results, indent=1, default=_json_default, allow_nan=False))
     render_report(results, out / "report.html", out)
     emit({"type": "done", "total_seconds": results["total_seconds"]})
     return results
@@ -462,18 +503,29 @@ def _json_default(o):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input", help="CCTA scan (NIfTI / MHA / NRRD / DICOM folder)")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", help="CCTA scan (NIfTI / MHA / NRRD / DICOM folder)")
     ap.add_argument("--masks", help="folder with heart/aorta(/chamber) masks; else TotalSegmentator")
     ap.add_argument("--checkpoint", help="trained U-Net; omit for the intensity baseline; "
                                          "'oracle' (demo only) uses the blurred synthetic truth")
-    ap.add_argument("--demo", action="store_true", help="run on a synthetic heart CT")
+    source.add_argument("--demo", action="store_true", help="run on a synthetic heart CT")
     ap.add_argument("--rotation", default=None, help="demo: 'random' to rotate the heart")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--kvp", type=float, help="tube voltage, if not readable from DICOM")
     ap.add_argument("--healthy-fat", action="store_true",
                     help="demo: do not add inflamed fat around the proximal RCA")
-    ap.add_argument("--out", default="results/demo")
+    ap.add_argument("--out", help="new or empty output directory for scans, defaults to runs/demo for demos")
     args = ap.parse_args()
+    if args.demo:
+        args.out = args.out or "runs/demo"
+    else:
+        if not args.out:
+            ap.error("--input requires --out pointing to a private, new or empty directory")
+        if args.checkpoint == "oracle":
+            ap.error("the oracle checkpoint is only available with --demo")
+        dest = Path(args.out)
+        if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+            ap.error("choose a new or empty --out directory to avoid mixing scans")
     log = lambda e: print(e["stage"], e["status"], e.get("seconds", ""), e.get("message", "")) \
         if e["type"] == "stage" else print("done in", e["total_seconds"], "s")
     if args.demo:
@@ -482,8 +534,6 @@ def main():
         run_pipeline(args.out, case=case, checkpoint=args.checkpoint, progress=log,
                      case_id=f"synthetic-{args.seed}")
     else:
-        if not args.input:
-            ap.error("--input or --demo is required")
         run_pipeline(args.out, input_path=args.input, masks_dir=args.masks,
                      checkpoint=args.checkpoint, progress=log, kvp=args.kvp)
     print("report:", Path(args.out) / "report.html")

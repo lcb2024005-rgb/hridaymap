@@ -21,6 +21,7 @@ def test_demo_job_end_to_end(tmp_path, monkeypatch):
     assert events[-1]["status"] == "done", events[-1]
     done = [e for e in events if e["type"] == "stage" and e["status"] == "done"]
     assert [e["index"] for e in done] == list(range(6))
+    assert "worst" not in done[3]["message"]  # segment eligibility is decided later
 
     job = client.get(f"/api/jobs/{job_id}").json()
     assert job["results"]["arteries"]

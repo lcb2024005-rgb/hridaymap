@@ -359,8 +359,9 @@ def pericoronary_fat(ct, spacing, points, tangents, s, d_vessel, s0, s1, kvp=Non
         return {"fai_hu": None, "fat_fraction": float(fat.sum() / max(ring.sum(), 1)),
                 "s0": s0, "s1": s1, "reliable": False}
     fai = float(planes[fat].mean())
-    comparable, note = True, "tube voltage unknown: assumed 120 kVp"
-    if kvp is not None:
+    comparable, note = False, "tube voltage unknown"
+    if kvp is not None and np.isfinite(kvp):
+        comparable = True
         if abs(kvp - 100) < 1:
             fai /= 1.11485                          # CRISP-CT 100 -> 120 kVp conversion
             note = "100 kVp, converted to 120 kVp-equivalent"
@@ -368,6 +369,8 @@ def pericoronary_fat(ct, spacing, points, tangents, s, d_vessel, s0, s1, kvp=Non
             comparable, note = False, f"{kvp:g} kVp: cut-offs validated only at 100/120 kVp"
         else:
             note = "120 kVp"
+    if s[0] > s0 or s[-1] < s1:
+        comparable, note = False, "incomplete artery coverage"
     frac = float(fat.sum() / ring.sum())
     return {"fai_hu": round(fai, 1), "fat_fraction": round(frac, 3), "s0": s0, "s1": s1,
             "vessel_diameter_mm": round(D, 2), "reliable": bool(frac >= 0.2 and comparable),
@@ -388,7 +391,7 @@ def cadrads2(segment_rows, plaques, sis, nondiagnostic_segments=(), include_hrp=
         if t:
             terr[t] = max(terr.get(t, 0.0), r["max_stenosis_pct"])
     any_plaque = bool(plaques) or worst > 0
-    if worst >= 99.5:
+    if worst >= 100.0:
         cat = "5"
     elif lm >= 50 or (len(terr) == 3 and min(terr.values()) >= 70):
         cat = "4B"
@@ -545,7 +548,7 @@ def withhold(risk, reasons):
     risk["unverified"] = {k: risk[k] for k in ("cadrads", "cadrads_category", "markers", "summary")}
     risk["reportable"] = False
     risk["cadrads"], risk["cadrads_category"] = "Not reportable", None
-    risk["markers"] = [dict(m, status="not_assessed", display="withheld: result unreliable")
+    risk["markers"] = [dict(m, value=None, note=None, status="not_assessed", display="withheld: result unreliable")
                        for m in risk["markers"]]
     risk["summary"] = "Withheld because the result is unreliable: " + "; ".join(reasons)
     return risk

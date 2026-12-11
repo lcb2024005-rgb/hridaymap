@@ -17,7 +17,12 @@ from .frames import finite_difference_frames, rotation_minimising_frames
 from .sampling import central_component, plane_grid, sample_planes
 
 BANDS = [(0.005, "0%", 0), (0.25, "1-24%", 1), (0.50, "25-49%", 2), (0.70, "50-69%", 3),
-         (0.995, "70-99%", 4), (9.0, "100% (occluded)", 5)]
+         (1.0, "70-99%", 4), (9.0, "100% (occluded)", 5)]
+
+
+def reported_pct(fraction):
+    """Preserve an open lumen when rounding a fractional narrowing for display."""
+    return min(round(100 * float(fraction), 1), 99.9 if fraction < 1 else 100.0)
 
 
 def cadrads(pct):
@@ -94,6 +99,9 @@ def analyse_profile(s, d, cfg=DEFAULT, start_mm=None, junctions=()):
     for j in junctions:
         fit_ok &= np.abs(s - j) > 2.0
     ref, _ = robust_line(s, d, fit_ok if fit_ok.sum() >= 4 else valid)
+    # Too short to fit a reference. Keep the display finite but never grade these points.
+    if not valid.any():
+        ref = np.where(np.isfinite(d), np.maximum(d, 1e-3), 1e-3)
     ratio = d / ref
     pct_point = np.where(valid, np.clip(1 - ratio, 0, 1), 0.0)
 
@@ -123,18 +131,19 @@ def analyse_profile(s, d, cfg=DEFAULT, start_mm=None, junctions=()):
         else:
             d_ref = float(ref[i_min])
         pct = float(np.clip(1 - d[i_min] / d_ref, 0, 1))
-        band, cat = cadrads(pct)
+        reported = reported_pct(pct)
+        band, cat = cadrads(reported / 100)
         sides = int(before.sum() >= 2) + int(after.sum() >= 2)
         # an ostial narrowing (left main, ostial RCA) has nothing healthy before it by
         # anatomy: grade it against the distal side, as readers do
-        ostial = s[a] - lo <= 2.0 and after.sum() >= 2
+        ostial = start_mm is None and s[a] - lo <= 2.0 and after.sum() >= 2
         graded = sides == 2 or ostial
         if graded:
             pct_point[a:b + 1] = np.clip(1 - d[a:b + 1] / d_ref, 0, 1)
         lesions.append({"start_idx": int(a), "end_idx": int(b), "min_idx": int(i_min),
                         "s_mm": float(s[i_min]), "length_mm": float(s[b] - s[a]),
                         "d_min_mm": float(d[i_min]), "d_ref_mm": d_ref,
-                        "stenosis_pct": round(100 * pct, 1), "band": band, "cadrads": cat,
+                        "stenosis_pct": reported, "band": band, "cadrads": cat,
                         "reference_sides": sides, "ostial": bool(ostial), "graded": bool(graded)})
     return {"ref": ref, "pct_point": pct_point, "lesions": lesions, "valid": valid}
 

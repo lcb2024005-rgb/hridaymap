@@ -37,7 +37,7 @@ from .model import build_model
 
 # a resumed run must match these, or it would silently become a different experiment
 RESUME_MUST_MATCH = ("arch", "patch", "batch_size", "lr", "epochs", "cldice", "val_every",
-                     "val_cases", "max_steps")
+                     "val_cases", "max_steps", "workers")
 
 
 class LoadPackedd(MapTransform):
@@ -68,7 +68,7 @@ def transforms(patch, train, cfg=DEFAULT, packed=False):
 
 
 def load_index(processed, split):
-    return [{"image": case_path(c, "ct.nii.gz"), "label": case_path(c, "label.nii.gz"), "id": c["id"]}
+    return [{"image": case_path(c, "ct.nii.gz"), "label": case_path(c, "label.nii.gz"), "id": c["id"], "split": split}
             for c in read_index(processed, split)]
 
 
@@ -90,7 +90,7 @@ def cache_rate_for(items, gb, sample=20):
 
 
 def data_key(items):
-    return hashlib.sha1("\n".join(c["id"] for c in items).encode()).hexdigest()
+    return hashlib.sha256("\n".join(f"{c['split']}:{c['id']}" for c in items).encode()).hexdigest()
 
 
 def rng_state():
@@ -173,6 +173,10 @@ def main():
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--device")
     args = ap.parse_args()
+    if min(args.epochs, args.batch_size, args.val_every, args.patch) < 1 or args.workers < 0:
+        ap.error("Check epochs, batch size, validation interval, patch size and worker count")
+    if not 0 <= args.cldice <= 1 or not 0 <= args.cache_rate <= 1 or args.cache_gb < 0:
+        ap.error("Invalid clDice weight or cache settings")
     if args.resume and args.init:
         ap.error("--resume and --init are different things: use one")
 
@@ -186,13 +190,19 @@ def main():
 
     train_items = load_index(args.processed, "train")
     val_items = evenly_spaced(load_index(args.processed, "val"), args.val_cases)
+    if not train_items or not val_items:
+        ap.error("Training requires nonempty train and val splits. Check the folders and split file.")
+    for item in train_items + val_items:
+        if not is_packed(item["label"]) and not Path(item["label"]).is_file():
+            ap.error(f"Missing label for {item['id']}. Check the train and val splits.")
     key = data_key(train_items + val_items)
     ckpt = None
     if args.resume:
         ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
         check_resume(ckpt, args, key)
     cache_rate = cache_rate_for(train_items + val_items, args.cache_gb) if args.cache_gb else args.cache_rate
-    packed = is_packed(train_items[0]["image"]) if train_items else False
+    # The packed reader can also consume plain NIfTI in a mixed collection.
+    packed = any(is_packed(item["image"]) for item in train_items + val_items)
     train_ds = CacheDataset(train_items, transforms(patch, True, packed=packed), cache_rate=cache_rate,
                             num_workers=args.workers)
     val_ds = CacheDataset(val_items, transforms(patch, False, packed=packed), cache_rate=cache_rate,
@@ -203,7 +213,10 @@ def main():
 
     model = build_model(args.arch).to(device)
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location=device, weights_only=False)["model"])
+        initial = torch.load(args.init, map_location="cpu", weights_only=True)
+        if initial.get("arch", "unet") != args.arch:
+            ap.error(f"--init architecture mismatch. Use --arch {initial.get('arch', 'unet')}")
+        model.load_state_dict(initial["model"])
     loss_fn = SegLoss(cldice_alpha=args.cldice)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
@@ -239,6 +252,8 @@ def main():
             with torch.autocast(device_type=device.type, enabled=cuda):
                 loss = loss_fn(model(x), y)
             opt.zero_grad(set_to_none=True)
+            if not torch.isfinite(loss):
+                raise FloatingPointError("Non-finite training loss. Stopping before checkpoint update.")
             scaler.scale(loss).backward()
             scaler.step(opt)
             scaler.update()

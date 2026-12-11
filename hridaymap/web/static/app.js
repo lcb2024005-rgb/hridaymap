@@ -1,6 +1,5 @@
-import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import * as THREE from "./viewer-lib.js";
+const { OrbitControls, GLTFLoader } = THREE;
 
 const $ = (id) => document.getElementById(id);
 const state = { job: null, results: null, viewer: null, sel: null, samples: [], arteryMesh: null,
@@ -33,66 +32,162 @@ function onEvent(e) {
   } else if (e.type === "error") {
     $("job-error").textContent = e.message;
     $("job-error").hidden = false;
-  } else if (e.type === "status") {
-    setBusy(false);
-    if (e.status === "done") loadJob(state.job);
   }
 }
 
-function watch(jobId) {
-  state.job = jobId;
-  resetStages();
-  setBusy(true);
-  history.replaceState(null, "", `#job=${jobId}`);
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws/jobs/${jobId}`);
-  ws.onmessage = (m) => onEvent(JSON.parse(m.data));
-  ws.onerror = () => setBusy(false);
-}
-
+let generation = 0;
+let socket;
+let maxUpload = Infinity;
+let uploadsAvailable = false;
 function setBusy(busy) {
-  $("upload-btn").disabled = busy;
+  $("upload-btn").disabled = busy || !uploadsAvailable;
+  $("file").disabled = busy || !uploadsAvailable;
   $("demo-btn").disabled = busy;
 }
 
-// ---------------------------------------------------------------- starting jobs
+function fail(message, run) {
+  if (generation !== run) return;
+  setBusy(false);
+  onEvent({ type: "error", message });
+}
+
+async function getJSON(url, options) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(120000), ...options });
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+  return data;
+}
+
+function clearJob() {
+  ++generation;
+  socket?.close();
+  socket = null;
+  resetStages();
+  world.traverse(o => {
+    o.geometry?.dispose();
+    const materials = Array.isArray(o.material) ? o.material : [o.material];
+    for (const material of materials) material?.dispose();
+  });
+  world.clear();
+  marker.visible = false;
+  Object.assign(state, { job: null, viewer: null, results: null, sel: null, samples: [],
+    arteryMesh: null, meshes: {}, hotspots: [], layers: { narrowing: [], risk: [] } });
+  setMode("narrowing");
+  for (const id of ["summary", "risk", "reliability", "cpr-marker", "cpr", "xsec"]) $(id).hidden = true;
+  for (const id of ["artery-rows", "markers", "sel-info", "sel-flags"]) $(id).replaceChildren();
+  for (const id of ["cpr", "xsec"]) {
+    $(id).onload = null;
+    $(id).removeAttribute("src");
+  }
+  $("report-link").removeAttribute("href");
+  $("sel-title").textContent = "Straightened artery";
+  $("empty").textContent = "Waiting for analysis…";
+  $("empty").hidden = false;
+  return generation;
+}
+
+async function finish(job, run) {
+  if (run !== generation) return;
+  if (job.status === "failed") return fail(job.error || "Analysis failed", run);
+  try {
+    await loadJob(job, run);
+  } catch (err) {
+    fail("Could not display the results. " + err.message, run);
+  } finally {
+    if (run === generation) setBusy(false);
+  }
+}
+
+// HTTP also recovers missed events when a proxy or network closes the socket.
+async function poll(jobId, run) {
+  let errors = 0;
+  while (run === generation) {
+    try {
+      const job = await getJSON("/api/jobs/" + jobId);
+      if (run !== generation) return;
+      errors = 0;
+      job.events.forEach(onEvent);
+      if (["done", "failed"].includes(job.status)) return finish(job, run);
+    } catch (err) {
+      if (++errors >= 3) return fail("Could not retrieve this job. " + err.message, run);
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
+function watch(jobId, run) {
+  if (run !== generation) return;
+  state.job = jobId;
+  history.replaceState(null, "", "#job=" + jobId);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  let recovered = false;
+  const recover = () => {
+    if (recovered || run !== generation) return;
+    recovered = true;
+    socket?.close();
+    poll(jobId, run);
+  };
+  try {
+    socket = new WebSocket(proto + "://" + location.host + "/ws/jobs/" + jobId);
+    socket.onmessage = m => {
+      if (run !== generation || recovered) return;
+      try {
+        const event = JSON.parse(m.data);
+        if (event.type === "status") recover();
+        else onEvent(event);
+      } catch { recover(); }
+    };
+    socket.onerror = socket.onclose = recover;
+  } catch { recover(); }
+}
+
+async function start(url, body) {
+  const run = clearJob();
+  history.replaceState(null, "", location.pathname + location.search);
+  setBusy(true);
+  try {
+    const data = await getJSON(url, { method: "POST", body });
+    watch(data.id, run);
+  } catch (err) {
+    $("empty").textContent = "Analysis could not start.";
+    fail(err.message, run);
+  }
+}
+
 $("file").addEventListener("change", () => {
   const f = $("file").files[0];
   $("file-name").textContent = f ? f.name : "Choose a CCTA file (NIfTI / MHA / NRRD)";
 });
-
-$("upload-form").addEventListener("submit", async (ev) => {
+$("upload-form").addEventListener("submit", ev => {
   ev.preventDefault();
+  if ($("upload-btn").disabled) return;
   const f = $("file").files[0];
   if (!f) { $("upload-hint").textContent = "Pick a file first."; return; }
+  if (f.size > maxUpload) { $("upload-hint").textContent = "The scan exceeds the upload limit."; return; }
   const body = new FormData();
   body.append("file", f);
-  setBusy(true);
-  const r = await fetch("/api/jobs", { method: "POST", body });
-  const data = await r.json();
-  if (!r.ok) { setBusy(false); $("upload-hint").textContent = data.detail || "Upload failed"; return; }
-  watch(data.id);
+  start("/api/jobs", body);
 });
-
-$("demo-btn").addEventListener("click", async () => {
+$("demo-btn").addEventListener("click", () => {
   const q = new URLSearchParams({ seed: String(Math.floor(Math.random() * 1000)),
     rotate: $("demo-rotate").checked, segmenter: $("demo-seg").value });
-  setBusy(true);
-  const r = await fetch(`/api/demo?${q}`, { method: "POST" });
-  const data = await r.json();
-  if (!r.ok) { setBusy(false); $("upload-hint").textContent = data.detail || "Could not start"; return; }
-  watch(data.id);
+  start("/api/demo?" + q);
 });
 
 // ---------------------------------------------------------------- 3D view
 const container = $("three");
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(window.devicePixelRatio);
-container.appendChild(renderer.domElement);
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  container.appendChild(renderer.domElement);
+} catch {
+  $("empty").textContent = "3D unavailable. Reports and artery views still work.";
+}
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 5000);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
+const controls = renderer && new OrbitControls(camera, renderer.domElement);
+if (controls) controls.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 camera.add(sun);
@@ -121,6 +216,7 @@ function fit() {
 }
 
 (function animate() {
+  if (!renderer) return;
   requestAnimationFrame(animate);
   fit();
   controls.update();
@@ -129,7 +225,7 @@ function fit() {
 
 const fileUrl = (p) => `/api/jobs/${state.job}/file/${p}`;
 
-async function loadMeshes(viewer) {
+async function loadMeshes(viewer, run) {
   world.clear();
   state.hotspots = [];
   state.layers = { narrowing: [], risk: [] };
@@ -138,6 +234,7 @@ async function loadMeshes(viewer) {
     : Promise.resolve(null);
   const [arteries, aorta, heart, arteriesRisk] = await Promise.all([viewer.meshes.arteries,
     viewer.meshes.aorta, viewer.meshes.heart, viewer.meshes.arteries_risk].map(load));
+  if (run !== generation) return;
   for (const root of [arteries, aorta, heart, arteriesRisk]) if (root) root.traverse((o) => {
     if (o.isMesh && !o.geometry.attributes.normal) o.geometry.computeVertexNormals();
   });
@@ -150,11 +247,11 @@ async function loadMeshes(viewer) {
   }
   state.layers.narrowing.push(arteries);
   state.arteryMesh = state.meshes.narrowing;
-  aorta.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
+  aorta?.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
     color: 0xc75050, transparent: true, opacity: 0.35, depthWrite: false }); });
-  heart.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
+  heart?.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshStandardMaterial({
     color: 0xd0a090, transparent: true, opacity: 0.10, depthWrite: false, side: THREE.DoubleSide }); });
-  world.add(heart, aorta, arteries);
+  world.add(...[heart, aorta, arteries].filter(Boolean));
 
   const hotspot = (pos, color, artery, index, layer) => {
     const s = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 12),
@@ -194,8 +291,8 @@ async function loadMeshes(viewer) {
 
 // click vs drag
 let down = null;
-renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
-renderer.domElement.addEventListener("pointerup", (e) => {
+renderer?.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+renderer?.domElement.addEventListener("pointerup", (e) => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || !state.viewer) return;
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -209,6 +306,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 
 function setMode(mode) {
   if (mode === "risk" && !state.meshes.risk) mode = "narrowing";
+  document.querySelector('[data-mode="risk"]').disabled = !state.meshes.risk;
   state.mode = mode;
   for (const [m, objs] of Object.entries(state.layers)) for (const o of objs) o.visible = m === mode;
   state.arteryMesh = state.meshes[mode] || state.meshes.narrowing;
@@ -229,23 +327,30 @@ function nearestSample(p) {
 }
 
 // ---------------------------------------------------------------- results
-async function loadJob(jobId) {
-  state.job = jobId;
-  const job = await (await fetch(`/api/jobs/${jobId}`)).json();
-  if (job.status !== "done") return;
-  if (!$("stages").querySelector("li.done")) job.events.forEach(onEvent);  // reopened job
+async function loadJob(job, run) {
   state.results = job.results;
-  state.viewer = await (await fetch(fileUrl("stage6/viewer.json"))).json();
-  state.samples = [];
-  for (const a of state.viewer.arteries)
-    a.points_xyz.forEach((p, i) => state.samples.push({ artery: a.name, index: i, p: new THREE.Vector3(...p) }));
-  $("empty").hidden = true;
-  await loadMeshes(state.viewer);
   renderSummary();
-  const worst = state.results.lesions.filter((l) => l.graded !== false)
+  const viewer = await getJSON(fileUrl("stage6/viewer.json"));
+  if (run !== generation) return;
+  state.viewer = viewer;
+  if (!viewer.arteries.length) {
+    $("empty").textContent = "No artery tree was recovered. See the reliability checks and report.";
+    return;
+  }
+  for (const a of viewer.arteries)
+    a.points_xyz.forEach((p, i) => state.samples.push({ artery: a.name, index: i, p: new THREE.Vector3(...p) }));
+  const worst = state.results.lesions.filter(l => l.graded !== false)
     .sort((a, b) => b.stenosis_pct - a.stenosis_pct)[0];
   if (worst) select(worst.artery, worst.min_idx);
-  else if (state.viewer.arteries.length) select(state.viewer.arteries[0].name, 0);
+  else select(viewer.arteries[0].name, 0);
+  if (renderer && viewer.meshes.arteries) {
+    try {
+      await loadMeshes(viewer, run);
+      if (run === generation) $("empty").hidden = true;
+      return;
+    } catch { /* keep the report and linked 2D views */ }
+  }
+  if (run === generation) $("empty").textContent = "3D unavailable. Select an artery to inspect its images.";
 }
 
 function renderSummary() {
@@ -259,7 +364,7 @@ function renderSummary() {
     const flagged = state.results.segments.some((s) => s.artery === a.name && s.flags.length);
     tr.innerHTML = `<td></td><td class="pct sev-${cat}"></td><td class="flag-dot"></td>`;
     tr.children[0].textContent = a.parent ? `${a.name} (${a.parent})` : a.name;
-    tr.children[1].textContent = `${worst.toFixed(0)}%`;
+    tr.children[1].textContent = a.incomplete && !a.worst ? "N/A" : `${worst.toFixed(1)}%`;
     tr.children[2].textContent = flagged ? "⚠" : "";
     tr.children[2].title = flagged ? "Has low-confidence segments" : "";
     tr.addEventListener("click", () => {
@@ -318,7 +423,6 @@ function select(arteryName, index) {
   const a = state.viewer.arteries.find((x) => x.name === arteryName);
   if (!a) return;
   index = Math.max(0, Math.min(a.points_xyz.length - 1, index));
-  const changed = !state.sel || state.sel.artery !== arteryName;
   state.sel = { artery: arteryName, index };
   marker.position.fromArray(a.points_xyz[index]);
   marker.visible = true;
@@ -327,29 +431,33 @@ function select(arteryName, index) {
 
   $("sel-title").textContent = `${arteryName}: straightened view`;
   const img = $("cpr");
-  if (changed || !img.src.endsWith(a.cpr.file)) {
-    img.onload = () => placeMarker(a, index);
+  img.hidden = false;
+  if (img.getAttribute("src") !== fileUrl(a.cpr.file)) {
+    $("cpr-marker").hidden = true;
+    img.onload = () => { if (state.sel?.artery === a.name) placeMarker(a, state.sel.index); };
     img.src = fileUrl(a.cpr.file);
-  } else placeMarker(a, index);
-  $("xsec").src = `/api/jobs/${state.job}/xsec/${encodeURIComponent(arteryName)}/${index}.png`;
+  } else if (img.complete && img.naturalWidth) placeMarker(a, index);
+  $("xsec").hidden = false;
+  $("xsec").src = "/api/jobs/" + state.job + "/xsec/" + encodeURIComponent(arteryName) + "/" + index + ".png";
 
   const s = a.s[index];
-  const seg = state.results.segments.find((x) => x.artery === arteryName && s >= x.s0 - 1e-6 && s <= x.s1 + 1e-6)
-    || state.results.segments.find((x) => x.name === "LM" && s <= x.s1);
+  const seg = a.segment_at ? state.results.segments.find(x => x.name === a.segment_at[index]) :
+    state.results.segments.find(x => x.artery === arteryName && s >= x.s0 && s <= x.s1)
+    || (arteryName === "LCX" && state.results.segments.find(x => x.name === "LM" && s <= x.s1));
   const les = a.lesions.find((l) => Math.abs(l.min_idx - index) <= 2);
   const rows = [
     ["Segment", seg ? seg.name : "-"],
-    ["From ostium", `${s.toFixed(1)} mm`],
+    [a.kind === "side" ? "From branch origin" : "From ostium", `${s.toFixed(1)} mm`],
     ["Diameter", `${a.diam[index].toFixed(2)} mm`],
     ["Reference", `${a.ref[index].toFixed(2)} mm`],
-    ["Narrowing", `${a.pct[index].toFixed(0)}%`],
+    ["Narrowing", `${a.pct[index].toFixed(1)}%`],
   ];
   if (seg && seg.nondiagnostic) rows.push(["Segment status", "non-diagnostic: not graded"]);
-  if (les) rows.push(["Lesion", `${les.stenosis_pct.toFixed(0)}% (${les.band})` +
-    (les.graded === false ? ", reference on one side only: not graded" : "")]);
+  if (les) rows.push(["Lesion", `${les.stenosis_pct.toFixed(1)}% (${les.band})` +
+    (les.graded === false ? ", " + (les.ungraded_reason || "one-sided reference") + ", not graded" : "")]);
   if (seg && seg.plaque) rows.push(["Plaque", `${(seg.plaque.noncalcified + seg.plaque.low_attenuation).toFixed(1)} soft / ${seg.plaque.calcified.toFixed(1)} calc mm³`]);
   const pl = (a.plaques || []).find((p) => index >= p.start_idx - 1 && index <= p.end_idx + 1);
-  if (pl) {
+  if (pl && pl.scored !== false && state.results.risk?.reportable !== false) {
     const f = pl.features;
     const yes = [f.low_attenuation && "low-attenuation core",
       f.positive_remodelling && `positive remodelling (index ${pl.remodelling_index.toFixed(2)})`,
@@ -384,8 +492,7 @@ function select(arteryName, index) {
 
 function placeMarker(a, index) {
   const img = $("cpr");
-  const scale = img.clientWidth / img.naturalWidth;
-  const y = (index * a.cpr.row_mm / a.cpr.px_mm) * scale;
+  const y = (index + 0.5) * img.clientHeight / a.points_xyz.length;
   const m = $("cpr-marker");
   m.style.top = `${y}px`;
   m.hidden = false;
@@ -396,8 +503,8 @@ $("cpr-wrap").addEventListener("click", (e) => {
   const a = state.viewer.arteries.find((x) => x.name === state.sel.artery);
   const img = $("cpr");
   const y = e.clientY - img.getBoundingClientRect().top;
-  const scale = img.clientWidth / img.naturalWidth;
-  select(a.name, Math.round((y / scale) * a.cpr.px_mm / a.cpr.row_mm));
+  if (img.complete && img.naturalHeight && img.clientHeight)
+    select(a.name, Math.floor(y * a.points_xyz.length / img.clientHeight));
 });
 
 document.addEventListener("keydown", (e) => {
@@ -409,16 +516,22 @@ document.addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- boot
 (async () => {
+  setBusy(true);
   try {
-    const info = await (await fetch("/api/info")).json();
+    const info = await getJSON("/api/info");
+    uploadsAvailable = !!info.totalsegmentator;
     STAGES = info.stages;
+    maxUpload = info.max_upload_bytes || Infinity;
+    if (info.checkpoint) $("demo-seg").add(new Option("Configured U-Net", "unet"));
     if (!info.totalsegmentator)
-      $("upload-hint").textContent = "Real scans need TotalSegmentator installed on the server for heart and aorta masks.";
-  } catch (_) { /* offline: keep defaults */ }
-  resetStages();
-  const m = location.hash.match(/job=(\w+)/);
-  if (m) {
-    const r = await fetch(`/api/jobs/${m[1]}`);
-    if (r.ok) { const j = await r.json(); if (j.status === "done") loadJob(m[1]); else watch(m[1]); }
+      $("upload-hint").textContent = "Real uploads require TotalSegmentator on the server. The demo works without it.";
+    else if (!info.checkpoint)
+      $("upload-hint").textContent = "No trained model configured. Uploads use the experimental intensity baseline.";
+  } catch {
+    $("upload-hint").textContent = "Could not check upload support. Reload the page to retry.";
   }
+  resetStages();
+  const m = location.hash.match(/^#job=([0-9a-f]{32})$/);
+  if (m) watch(m[1], clearJob());
+  else setBusy(false);
 })();

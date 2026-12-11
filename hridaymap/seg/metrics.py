@@ -29,6 +29,9 @@ def cldice(pred, gt):
     pred, gt = pred.astype(bool), gt.astype(bool)
     if not pred.any() or not gt.any():
         return 0.0
+    # Thinning can erase even-width structures in both masks.
+    if np.array_equal(pred, gt):
+        return 1.0
     sk_p, sk_g = skeletonize(pred) > 0, skeletonize(gt) > 0
     tprec = (sk_p & gt).sum() / max(sk_p.sum(), 1)
     tsens = (sk_g & pred).sum() / max(sk_g.sum(), 1)

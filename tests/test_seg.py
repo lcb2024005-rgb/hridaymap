@@ -41,3 +41,9 @@ def test_metrics():
     m = all_metrics(a, a, (0.5, 0.5, 0.5))
     assert m["dice"] == 1.0 and m["hd95_mm"] == 0.0 and m["fragments"] == 1
     assert dice(a, np.zeros_like(a)) == 0.0
+
+
+def test_identical_even_width_tubes_have_perfect_connectivity():
+    a = np.zeros((12, 16, 20), bool)
+    a[2:10, 6:10, 3:18] = True
+    assert all_metrics(a, a, (1, 1, 1))["cldice"] == 1.
